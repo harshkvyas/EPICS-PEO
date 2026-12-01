@@ -36,7 +36,7 @@
   }
   function stop(keepWorld=false){session?.stop(keepWorld);session=null;}
   const text=(el,value)=>{if(el.textContent!==String(value))el.textContent=value;};
-  const artVersion={flight:'paper-fold',racecar:'pit-garage'};
+  const artVersion={flight:'paper-fold',racecar:'pit-garage',circuit:'wire-loop'};
   const image=id=>'assets/arcade/'+id+'.webp?v='+(artVersion[id]??'design-tests');
   function home(focus=false){
     stop();const progress=readProgress();
@@ -467,7 +467,7 @@
     }
     canvas.onpointerdown=e=>{
       if(model.ended||started&&!playing||model.run||e.button!==0)return;
-      const id=game.id,point=hit(e,horizontal,game.grid?.[3]??(game.id==='fireflies'?.6:.15));
+      const id=game.id,point=hit(e,horizontal,game.grid?.[3]??(id==='fireflies'?.6:id==='circuit'?.28:.15));
       if(!point)return;
       const {x,z}=point;
       if(!started)toggle(true);
@@ -482,6 +482,7 @@
         const deck=hit(e,horizontal,.73);if(deck&&model.selectHold(deck.x,deck.z))action('act');return;
       }
       if(id==='water'){if(model.selectBoom(x,z))action('act');return;}
+      if(id==='circuit'){if(model.selectTile(x,z))action('act');return;}
       if(['marble','solar','lander'].includes(id)){
         steer={pointer:e.pointerId,kind:['solar','lander'].includes(id)?'key':'target',key:'act',minimum:e.pointerType==='touch'?.11:0,released:false};
         canvas.setPointerCapture(e.pointerId);moveOnBoard(e);return;

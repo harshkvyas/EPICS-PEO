@@ -54,8 +54,7 @@ const questTutorials = {
     {text:'Get behind a crate. Push it one square.',keys:['up','right','down','left'],accept:m=>m.pushes>0,ready:m=>m.pushes>0}
   ],
   circuit: [
-    {text:'Press a switch. Watch the lamps.',keys:['act']},
-    {text:'Pick another switch. Find its gold rings.',keys:['up','right','down','left','act']}
+    {text:'Tap a wire to turn it.',keys:['act']}
   ],
   factory: [
     {text:'Move the bins. Watch their shapes.',keys:['act'],observe:m=>m.layout,accept:(m,k,before)=>m.layout!==before,ready:m=>m.running},
@@ -302,16 +301,9 @@ const questCoaches = {
     lose(){return 'Your swaps ran out. Trace two wires before trading their plugs.';}
   },
   circuit: {
-    goal(level){return level?'Turn on all nine lamps in '+[0,5,6][level]+' presses or fewer.':'Turn on all nine lamps.';},
-    react(m,event,level){
-      if(m.ended)return '';
-      if(['left','up','right','down'].includes(event))return 'This switch flips '+parseInt(m.read()[3],10)+' lamps. Look for their gold rings.';
-      if(!['act','point','feedback'].includes(event))return '';
-      if(level&&[0,5,6][level]-m.moves===1)return 'One press left. Which gold rings cover the dark lamps?';
-      return m.score+' of 9 lamps on. Pressing this switch again flips them back.';
-    },
-    win(){return 'Each switch flipped a group. Together your presses lit every lamp.';},
-    lose(){return 'Look for gold rings around dark lamps before your next press.';}
+    goal:(level,m)=>m.objective,
+    react:(m,event)=>m.ended||!['act','feedback'].includes(event)?'':m.notice,
+    win:m=>m.takeaway
   },
   factory: {
     goal(level,m){return 'Sort '+m.goal+' shapes in '+[7,6,8][level]+' moves or fewer.';},

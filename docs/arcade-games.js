@@ -2001,75 +2001,111 @@ function warehouse(level){
   };return m;
 }
 function circuit(level){
-  const m=round(9,'lamps'),lights=Array(9).fill(true),hits=Array(9).fill(0),limit=[null,5,6][level];
-  const linked=id=>[id,...directions.map(([dx,dz])=>[id%3+dx,Math.floor(id/3)+dz])
-    .filter(([x,z])=>x>=0&&x<3&&z>=0&&z<3).map(([x,z])=>z*3+x)];
-  const flip=id=>linked(id).forEach(i=>lights[i]=!lights[i]);
-  [[4,0],[2,7,3],[0,2,4,6,7]][level].forEach(flip);
-  const visible=lights.slice(),contacts=lights.map(Number);
-  Object.assign(m,{cursor:4,moves:0,score:lights.filter(Boolean).length});
-  let pulses=[];
-  const travel=.32,cycle=.46;
-  m.animating=false;
-  m.step=m.settle=dt=>{
-    if(!pulses.length)return;
-    if(m.reducedMotion){
-      lights.forEach((lit,i)=>{visible[i]=lit;contacts[i]=Number(lit);});
-      pulses=[];m.animating=false;return;
-    }
-    const moveContacts=seconds=>contacts.forEach((v,i)=>{contacts[i]+=clip(Number(visible[i])-v,-seconds*10,seconds*10);});
-    let elapsed=0;
-    // Signals were launched in order. Apply each arrival at its own instant inside this step.
-    for(const pulse of pulses){
-      if(pulse.time<travel&&pulse.time+dt>=travel){
-        const arrival=travel-pulse.time;
-        moveContacts(arrival-elapsed);elapsed=arrival;
-        for(const i of pulse.outputs)if(i!==pulse.from)visible[i]=!visible[i];
-      }
-      pulse.time+=dt;
-    }
-    moveContacts(dt-elapsed);
-    pulses=pulses.filter(p=>p.time<cycle);m.animating=pulses.length>0;
+  const m=round(1,'lamp'),left=-2.78,right=2.78,back=-1.03,front=1.5,bus=.025,slot=.58;
+  const battery=[left,.25],lamp=[right,.25];
+  const route=[
+    battery,[left,back],
+    ...[ [[0,back]], [[-.96,back],[.96,back]], [[-1.05,back],[-1.05,-2.38],[1.05,-2.38],[1.05,back]] ][level],
+    [right,back],lamp
+  ];
+  const active=[[2],[2,3],[2,4,5]][level];
+  const unit=(from,to)=>to.map((coord,i)=>Math.sign(coord-from[i]));
+  const tiles=active.map((index,i)=>{
+    const center=route[index];
+    const arms=[unit(center,route[index-1]),unit(center,route[index+1])];
+    const cycle=arms[0][0]===-arms[1][0]&&arms[0][1]===-arms[1][1]?2:4;
+    const turns=cycle-(level===2&&i===1?2:1);
+    return {index,center,arms,cycle,turns,angle:turns*Math.PI/2};
+  });
+  const movable=new Set(active),loop=[...route,[right,front],[left,front],battery];
+  const lengths=loop.slice(1).map(([x,z],i)=>Math.hypot(x-loop[i][0],z-loop[i][1]));
+  const outward=lengths.slice(0,route.length-1).reduce((sum,n)=>sum+n,0);
+  const total=lengths.reduce((sum,n)=>sum+n,0),duration=1.05;
+  const aligned=()=>tiles.filter(tile=>tile.turns%tile.cycle===0).length;
+  let signal=0;
+  Object.assign(m,{cursor:0,animating:false,bulbLit:false,moves:0});
+  if(level===2)m.view={aim:.57,frame:3.35};
+  m.objective=['Turn the wire to light the lamp.','Line up both wires to light the lamp.','Turn the three corners to finish the loop.'][level];
+  m.selectTile=(x,z)=>{
+    const index=tiles.findIndex(({center})=>Math.hypot(center[0]-x,center[1]-z)<.79);
+    if(index<0)return false;
+    m.cursor=index;
+    return true;
   };
-  m.objective=limit?'Light all nine lamps in '+limit+' switch presses or fewer.':'Flip the linked lamps until all nine are lit.';
   m.input=k=>{
     if(m.ended)return;
-    const d=dirIndex(k);if(d>=0){m.cursor=clip(m.cursor%3+directions[d][0],0,2)+3*clip(Math.floor(m.cursor/3)+directions[d][1],0,2);return;}
+    if(k==='left'||k==='right'){m.cursor=clip(m.cursor+(k==='left'?-1:1),0,tiles.length-1);return;}
     if(k!=='act')return;
-    const outputs=linked(m.cursor);
-    outputs.forEach(i=>hits[i]++);flip(m.cursor);m.moves++;m.score=lights.filter(Boolean).length;m.notice=m.score+' lamps lit.';
-    if(!m.reducedMotion){visible[m.cursor]=!visible[m.cursor];pulses.push({from:m.cursor,outputs,time:0});m.animating=true;}
-    else{pulses=[];m.animating=false;lights.forEach((lit,i)=>{visible[i]=lit;contacts[i]=Number(lit);});}
-    if(m.score===9){
-      m.takeaway='Your '+m.moves+' switch presses flipped '+hits.reduce((a,b)=>a+b,0)+' lamp states because each switch controls several outputs.';
-      m.end(true,'All nine lamps are shining!');
-    }else if(limit&&m.moves>=limit)m.end(false,'Switch budget spent. The gold outlines show every lamp a switch flips.');
-    if(m.ended&&pulses.length)m.settleFor=cycle;
+    const tile=tiles[m.cursor];
+    tile.turns++;m.moves++;m.animating=!m.reducedMotion;
+    if(aligned()===tiles.length){
+      m.takeaway='The battery lights the lamp when the wires make a loop.';
+      m.point('The loop is closed. The lamp lights up!');
+      m.settleFor=duration+Math.max(...tiles.map(part=>(part.turns*Math.PI/2-part.angle)/10));
+      if(m.reducedMotion)m.bulbLit=true;
+    }else m.notice=tile.turns%tile.cycle===0?'That wire fits. Try the next gap.':'Turn the wire again. Match it to both ends.';
   };
-  m.progressLabel=()=>m.score+' of 9 lamps on';
-  m.read=()=>['Switch presses',m.moves+(limit?' of '+limit:''),'This switch flips',linked(m.cursor).length+' lamps'];
+  m.step=m.settle=dt=>{
+    for(const tile of tiles){
+      const target=tile.turns*Math.PI/2;
+      tile.angle=m.reducedMotion?target:Math.min(target,tile.angle+dt*10);
+    }
+    const turning=tiles.some(tile=>tile.angle<tile.turns*Math.PI/2);
+    if(m.won&&!turning){
+      signal=m.reducedMotion?duration:Math.min(duration,signal+dt);
+      m.bulbLit=signal>=.55;
+    }
+    m.animating=turning||m.won&&signal<duration;
+  };
+  m.progressLabel=()=>m.bulbLit?'Lamp on!':tiles.length===1?'Lamp off':aligned()+' of '+tiles.length+' wires lined up';
+  m.read=()=>['Battery','Ready','Lamp',m.bulbLit?'On':'Off'];
   m.draw=p=>{
-    p.base(6.8,6.8,'#537c79','#476961');
-    for(let i=0;i<9;i++){
-      const x=(i%3-1)*1.95,z=(Math.floor(i/3)-1)*1.95;
-      if(i%3!==2)p.box(x+.98,.055,z,1.95,.06,.09,'#d8b981');
-      if(i<6)p.box(x,.055,z+.98,.09,.06,1.95,'#d8b981');
-      let pressed=0;
-      for(const pulse of pulses)if(pulse.from===i&&pulse.time<.22)pressed=Math.max(pressed,.12*Math.sin(Math.PI*pulse.time/.22));
-      const lit=visible[i];
-      p.box(x,.14-pressed*.45,z,1.38,.24,1.38,i===m.cursor?'#ffc563':'#839c91');p.drum(x,.38-pressed,z,.69,.27,.69,'#53636d');
-      // A relay blade closes against the fixed terminal when its lamp is powered.
-      const angle=(1-contacts[i])*.89,rz=z+.51;
-      p.box(x-.42,.31,rz,.16,.16,.17,'#526367');p.box(x+.15,.31,rz,.17,.16,.17,'#526367');
-      p.beam([x-.42,.395,rz],[x-.42+.57*Math.cos(angle),.395+.57*Math.sin(angle),rz],.084,'#bea265');
-      p.ball(x,.81-pressed,z,.77,.86,.77,lit?'#ffda72':'#879ba0');
-      if(lit)p.ring(x,.28-pressed*.5,z,1.08,1.08,.5,'#f3d793',-Math.PI/2);
-      for(const pulse of pulses)if(pulse.from!==i&&pulse.outputs.includes(i)&&pulse.time<travel){
-        const originX=(pulse.from%3-1)*1.95,originZ=(Math.floor(pulse.from/3)-1)*1.95;
-        const f=pulse.time/travel;
-        p.ball(originX+(x-originX)*f,.33,originZ+(z-originZ)*f,.18,.18,.18,'#ffdd76');
+    p.base(7.38,level===2?6.42:4.74,'#416a69','#385759');
+    const wire=m.bulbLit?'#ffd369':'#e2ac68',point=([x,z],y=.28)=>[x,y,z];
+    const towards=(a,b,d)=>{const [x,z]=unit(a,b);return [a[0]+x*d,a[1]+z*d];};
+    for(let i=0;i<loop.length-1;i++){
+      const a=loop[i],b=loop[i+1];
+      const start=towards(a,b,movable.has(i)?slot:bus),end=towards(b,a,movable.has(i+1)?slot:bus);
+      p.beam(point(a,.115),point(b,.115),.21,'#2f5457');
+      p.beam(point(start),point(end),.12,wire);
+      if(movable.has(i))p.drum(...point(start),.22,.13,.22,'#ffdb99');
+      if(movable.has(i+1))p.drum(...point(end),.22,.13,.22,'#ffdb99');
+    }
+    tiles.forEach((tile,i)=>{
+      const [x,z]=tile.center,angle=m.reducedMotion?tile.turns*Math.PI/2:tile.angle;
+      p.box(x,.105,z,1.23,.20,1.23,i===m.cursor?'#e7bb70':'#789391');
+      p.drum(x,.215,z,1.03,.075,1.03,'#315c61');
+      p.drum(x,.29,z,.184,.10,.184,wire);
+      const c=Math.cos(angle),s=Math.sin(angle);
+      for(const [dx,dz] of tile.arms){
+        const end=[x+(dx*c-dz*s)*slot,.28,z+(dx*s+dz*c)*slot];
+        p.beam([x,.28,z],end,.14,wire);
+        p.drum(...end,.19,.09,.19,wire);
       }
-      if(linked(m.cursor).includes(i))p.ring(x,.275,z,1.58,1.58,.24,palette.gold,-Math.PI/2);
+    });
+    p.box(left,.28,.25,.87,.42,1.20,'#243d4f');
+    p.box(left,.507,.10,.74,.07,.92,'#527b91');
+    p.box(left,.56,-.27,.62,.08,.2,'#db9562');
+    p.box(left,.56,.05,.36,.027,.077,'#f5e3b8');
+    p.box(left,.56,.05,.077,.027,.33,'#f5e3b8');
+    p.drum(right,.26,.25,1.03,.40,1.03,'#233b48');
+    p.drum(right,.52,.25,.67,.25,.67,'#78939a');
+    p.ball(right,.92,.25,.86,.96,.86,m.bulbLit?'#ffdb66':'#a2b7ba');
+    if(m.bulbLit){
+      for(let i=0;i<8;i++){
+        const a=i*Math.PI/4;
+        const ray=d=>[right+Math.cos(a)*d,.50,.25+Math.sin(a)*d];
+        p.beam(ray(.65),ray(.92),.045,'#f8e084');
+      }
+    }
+    if(signal>0&&signal<duration){
+      let distance=signal<=.55?outward*signal/.55:outward+(total-outward)*(signal-.55)/(duration-.55);
+      for(let i=0;i<lengths.length;i++){
+        if(distance>lengths[i]){distance-=lengths[i];continue;}
+        const [x,z]=loop[i],next=loop[i+1],t=distance/lengths[i];
+        p.ball(x+(next[0]-x)*t,.385,z+(next[1]-z)*t,.23,.23,.23,'#fff2a2');
+        break;
+      }
     }
   };return m;
 }
@@ -2266,7 +2302,7 @@ const questGames=[
   challenge('solar','Sun Chaser',2,'Electrical Engineering','Fill a battery before sunset.','Point the panel at the sun and watch the battery fill. Turning the panel costs a little charge in later levels.','A panel facing the sun catches more light. The battery fills faster in bright sunlight.',{left:'Tilt left',right:'Tilt right'},solarArray,{camera:[.6,4.5,13],aim:1.45}),
   challenge('fireflies','Firefly Signal Lab',2,'Computer Engineering','Help each firefly light its own plug.','Make a firefly blink. See which plug lights up. Trade two plugs, then test all four.','Follow one blink to see where its wire goes. Trading two plugs changes where both blinks go.',{left:'Blink left',up:'Blink top',right:'Blink right',down:'Blink bottom',act:'Swap plug',test:'Test all four'},fireflies,{camera:[0,9,12]}),
   challenge('rover','Warehouse Rover',3,'Computer Engineering','Push crates onto gold pads before your moves run out.','Drive behind each crate to push it. Use Undo if it gets stuck.','Driving to the far side of a crate takes moves too. A shorter path saves them.',{...dpad,act:'Undo'},warehouse,{camera:[.7,12,10]}),
-  challenge('circuit','Light Switch Lab',3,'Electrical Engineering','Turn on all nine lamps.','Press a switch to change the lamps with gold rings. Can you light them all?','One switch can change several lamps. Press it twice and those lamps go back to how they were.',{...dpad,act:'Flip switch'},circuit,{camera:[1.5,10,11],grid:[3,3,1.95,.3]}),
+  challenge('circuit','Light Switch Lab',3,'Electrical Engineering','Join the wires and light the lamp.','Tap a wire tile to turn it. Line up its ends with the wires beside it.','A battery lights a lamp when the wires make a closed loop.',{left:'Previous wire',right:'Next wire',act:'Turn wire'},circuit,{camera:[1.18,10.7,9.4],aim:.3,frame:3.1,width:4.2}),
   challenge('factory','Parcel Junction',3,'Industrial Engineering','Sort each shape into its matching bin.','Move the bins, start the belt, and aim the slide. Each space you move the slide counts as one move.','Shapes that come one after the other are quicker to sort when their bins sit side by side.',{left:'Aim left',right:'Aim right',act:'Move bins',test:'Start belt'},parcelLine,{camera:[1.6,9,12]}),
   challenge('balance','Balance Bench',3,'Mechanical Engineering','Help the beam sit level by moving its weights.','Slide the orange stack or change how many weights it holds. Test the beam to see which side tips.','A weight tips the beam more when it sits farther from the middle.',{left:'Slide in',right:'Slide out',up:'Add weight',down:'Remove weight',act:'Test balance'},balance,{camera:[1,5.5,13]})
 ];
