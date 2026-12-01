@@ -2,7 +2,7 @@
 const questTutorials = {
   racecar: [
     {text:'Tap Left or Right to change lanes.',keys:['left','right'],observe:m=>m.lane,accept:(m,k,before)=>m.lane!==before},
-    {text:'Hold Brake to slow the kart.',keys:['act'],hold:.18,wait:.24}
+    {text:'Hold Brake for a moment. Watch your speed drop.',keys:['act'],hold:.18,wait:.24}
   ],
   flight: [
     {text:'Draw a fold on the paper, or tap Change fold.',keys:['act']},
@@ -84,10 +84,9 @@ const questCoaches = {
         if(hazard?.type==='sweeper')return 'Watch the moving barrier. Go around it.';
         if(hazard?.type==='tires')return 'Go around the tire stack, then line up for the gate.';
         if(hazard?.type==='puddle')return 'Puddles slow you down. Go around if you have room.';
-        if(gate.endsWith('wet'))return 'Gate cleared! The next bend is wet. Brake early.';
+        if(gate.endsWith('wet'))return 'Wet road ahead. Watch the speed sign.';
         return 'Gate cleared! Aim for the '+lane.toLowerCase()+' lane next.';
       }
-      if(event==='act'&&!m.skid)return 'Hold Brake for the bend. Release it to speed up.';
       if(event!=='feedback')return '';
       if(m.notice.startsWith('Back on'))return 'Back on the road. Line up for the gate.';
       if(m.notice.startsWith('Missed'))return m.skid?.cone!==undefined?'Cone hit! Change lanes before the cones.':'You missed the gap. Aim for the green strip.';

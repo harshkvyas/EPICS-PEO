@@ -80,7 +80,11 @@ function pitLane(level){
   // Downforce grows with speed squared, raising the speed the same turn can hold.
   const gripLimit=bend=>!wing.downforce||!Number.isFinite(bend.limit)?bend.limit:
     bend.limit/Math.sqrt(Math.max(.64,1-wing.downforce*(bend.limit/10)**2));
-  const postedLimit=limit=>(Math.floor(limit*10)/10).toFixed(1)+' m/s';
+  const limitTenths=limit=>Math.floor(limit*10);
+  const speedTenths=()=>Math.round(m.speed*10);
+  const formatSpeed=tenths=>(tenths/10).toFixed(1)+' m/s';
+  const postedLimit=limit=>formatSpeed(limitTenths(limit));
+  m.speedLabel=()=>formatSpeed(speedTenths());
   m.progressLabel=()=>m.score+' / '+m.goal+' gates · '+m.lives+(m.lives===1?' life':' lives');
   m.objective=['Clear eight gates and cross the finish line.','Beat the rain, ten gates, and the '+deadline+'-second clock.','Clear twelve gates and reach the finish in '+deadline+' seconds.'][level];
   const gateSpacing=16,worldScale=.38,laneWidth=1.43,roadHalf=2.22;
@@ -123,16 +127,19 @@ function pitLane(level){
     const hazard=m.nextHazard();
     if(hazard&&hazard.meters<3.5&&hazard.type!=='puddle')return hazardNames[hazard.type]+' ahead';
     const current=turn(m.passed),next=track[m.passed+1];
-    const bend=next?.severity>=2&&m.dist*4>=10&&(current.severity<2||m.speed<=gripLimit(current))?next:current;
+    const preview=next?.severity>=2&&m.dist*4>=10&&m.speed<=gripLimit(current);
+    const bend=preview?next:current;
     const limit=gripLimit(bend);
-    if(level===1&&bend.wet&&limit<maxSpeed())
-      return 'Wet '+(bend.curve<0?'left':'right')+' · '+(m.speed>limit?'Brake to ':'Max ')+postedLimit(limit);
-    if(bend.severity>=2){
-      const name=bend.severity===3?'Sharp':'Tight';
-      return name+(bend.curve<0?' left':' right')+(m.speed>limit+.10?' · Brake':'');
+    if(bend.curve&&limit<maxSpeed()){
+      const name=bend.severity===3?'Sharp':bend.wet?'Wet':bend.severity===2?'Tight':'Wide';
+      const direction=bend.curve<0?' left':' right';
+      const speeding=speedTenths()>limitTenths(limit);
+      const advice=speeding?'Brake to '+postedLimit(limit):brake&&m.speed<limit-.65?'Release Brake':'Good speed';
+      return name+direction+(preview?' ahead':'')+' · '+advice;
     }
     if(hazard)return hazardNames[hazard.type]+' ahead';
-    return limit<maxSpeed()&&m.speed>limit?'Brake for the bend':'';
+    if(brake)return 'Clear road · Release Brake';
+    return '';
   };
   const progress=()=>m.passed*gateSpacing+4*m.dist;
   function coursePose(distance){
@@ -259,17 +266,16 @@ function pitLane(level){
     const grace=bend.wet&&level===1?.52:.29;
     const tooFast=!m.splash&&bend.curve&&along>=Math.max(bend.entry,6.5)&&m.speed>limit+(bend.wet?.42:.20);
     cornerRisk=clip(cornerRisk+dt*(tooFast?1:-2),0,grace);
-    m.phaseLabel=m.splash?'Splash!':cornerRisk>.10?'Brake now!':'';
+    m.phaseLabel=m.splash?'Splash!':'';
     if(cornerRisk>=grace&&along<gateSpacing){
       crash(bend.wet?'Slid on the wet bend.':'Ran wide on the bend.',-Math.sign(bend.curve),undefined,gate);
       return;
     }
     if(m.dist<4)return;
-    const openLane=lane(m.passed),{wet,curve}=bend,onLine=near(m.x,openLane*1.8,.72);
+    const openLane=lane(m.passed),onLine=near(m.x,openLane*1.8,.72);
     cornerRisk=0;
-    // A wet turn uses sustained overspeed throughout. Passing the cones alone
-    // cannot start an extra skid without the same visible warning.
-    if(onLine&&(wet||m.speed<=limit+.015)){
+    // The cones check your lane. The same sustained grip rule handles every bend.
+    if(onLine){
       m.dist-=4;m.passed++;
       flagTime=0;
       if(m.passed===track.length){
@@ -278,17 +284,17 @@ function pitLane(level){
       }else m.point('Clean gate at '+m.speed.toFixed(1)+' m/s.');
     }else{
       const cone=[-1,0,1].find(l=>l!==openLane&&near(m.x,l*1.8,.72));
-      const side=onLine&&curve?-Math.sign(curve):Math.sign(m.x-openLane*1.8)||1;
-      crash(!onLine?'Missed the open lane.':'Ran wide on the bend.',side,cone,gate,false,true);
+      const side=Math.sign(m.x-openLane*1.8)||1;
+      crash('Missed the open lane.',side,cone,gate,false,true);
     }
   };
   m.read=()=>{
     if(m.finish)return ['Race time',m.elapsed.toFixed(1)+' seconds','Finish','Crossed'];
-    if(m.passed===track.length)return ['Speed',m.speed.toFixed(1)+' m/s','Next','Finish line'];
+    if(m.passed===track.length)return ['Speed',m.speedLabel(),'Next','Finish line'];
     const bend=turn(m.passed),limit=gripLimit(bend),hazard=m.nextHazard();
     const line=['Left','Middle','Right'][lane(m.passed)+1];
     const pace=limit>=maxSpeed()?'Full speed':postedLimit(limit)+' or less';
-    return ['Speed',Number(m.speed.toFixed(1))+' m/s'+(level?', '+Math.max(0,Math.ceil(deadline-m.elapsed))+' seconds left':''),line+' gate, '+(bend.wet?'wet':'dry'),pace+(hazard?' · '+hazardNames[hazard.type]+' ahead':'')];
+    return ['Speed',m.speedLabel()+(level?', '+Math.max(0,Math.ceil(deadline-m.elapsed))+' seconds left':''),line+' gate, '+(bend.wet?'wet':'dry'),pace+(hazard?' · '+hazardNames[hazard.type]+' ahead':'')];
   };
   m.draw=(p,time=0)=>{
     const skid=m.skid,u=skid?skidProgress():0;

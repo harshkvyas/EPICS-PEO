@@ -253,7 +253,7 @@
     function update(input){
       const read=model.read();read.forEach((v,i)=>text(values[i],v));
       if(kartSpeed){
-        text(kartSpeed,Math.round(model.speed)+' m/s');
+        text(kartSpeed,model.speedLabel());
         const cue=model.roadCue();
         text(kartCue,cue);kartCue.hidden=!cue;
       }

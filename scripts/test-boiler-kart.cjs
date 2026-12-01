@@ -28,11 +28,11 @@ test('turn cues distinguish a sweep, tight right, and sharp left before entry', 
   Object.assign(kart,{speed:10,passed:0,dist:.10});
   assert.equal(kart.roadCue(),'');
   Object.assign(kart,{speed:11,passed:1,dist:.10});
-  assert.equal(kart.roadCue(),'Tight right · Brake');
+  assert.equal(kart.roadCue(),'Tight right · Brake to 9.8 m/s');
   Object.assign(kart,{speed:7,dist:2.70});
-  assert.equal(kart.roadCue(),'Sharp left · Brake');
+  assert.equal(kart.roadCue(),'Sharp left ahead · Brake to 5.8 m/s');
   Object.assign(kart,{speed:5,passed:2,dist:.10});
-  assert.equal(kart.roadCue(),'Sharp left');
+  assert.equal(kart.roadCue(),'Sharp left · Good speed');
   kart.dist=1.15;
   assert.equal(kart.roadCue(),'Sweeping barrier ahead');
 });
@@ -132,6 +132,32 @@ test('Rain Run previews wet speed and forgives a brief overspeed at the gate', (
   assert.equal(kart.score,1);
   assert.equal(kart.lives,3);
   assert.ok(!kart.skid);
+});
+
+test('the brake sign matches the displayed speed and tells slow players to release', () => {
+  const kart = boilerKart.create(1);
+  Object.assign(kart,{passed:1,dist:2.2,lane:-1,x:-1.8,speed:8.24});
+  assert.equal(kart.speedLabel(),'8.2 m/s');
+  assert.equal(kart.roadCue(),'Wet right · Good speed');
+  kart.speed=8.26;
+  assert.equal(kart.speedLabel(),'8.3 m/s');
+  assert.equal(kart.roadCue(),'Wet right · Brake to 8.2 m/s');
+  for(let i=0;i<48;i++)kart.step(1/60,new Set(['act']));
+  assert.equal(kart.speedLabel(),'4.0 m/s');
+  assert.equal(kart.roadCue(),'Wet right · Release Brake');
+  assert.equal(kart.lives,3);
+});
+
+test('a brief overspeed at a dry gate clears the gate but sustained overspeed skids', () => {
+  const kart = boilerKart.create(0);
+  Object.assign(kart,{passed:2,dist:3.997,lane:-1,x:-1.8,speed:11});
+  kart.step(1/60,new Set());
+  assert.equal(kart.score,1);
+  assert.equal(kart.lives,3);
+  Object.assign(kart,{passed:2,dist:2,speed:12});
+  for(let i=0;i<36&&!kart.skid;i++)kart.step(1/60,new Set());
+  assert.match(kart.notice,/Ran wide on the bend/);
+  assert.equal(kart.lives,2);
 });
 
 test('the sweeping barrier still moves and takes a life on impact', () => {
