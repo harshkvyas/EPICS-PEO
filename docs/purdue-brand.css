@@ -340,6 +340,13 @@ h1,h2,h3,p,li,figcaption,a,button,summary { overflow-wrap:anywhere; }
 /* Separate photo credits from the grade links so every link has one purpose. */
 .track-item { display:flex; flex-direction:column; min-width:0; }
 .track-item .track-card { flex:1; }
+.track-card.elementary { container-type:inline-size; }
+.track-card .elementary-title {
+  font-family:var(--brand-display);
+  font-size:clamp(2rem,17cqi,4.25rem);
+  line-height:1.02;
+  overflow-wrap:anywhere;
+}
 .track-photo { margin:0; background:#FFFFFF; }
 .track-photo img { display:block; width:100%; aspect-ratio:3/2; object-fit:cover; }
 .track-photo figcaption { min-height:44px; padding:9px 0; color:#555960; font-size:.8rem; line-height:1.4; }
