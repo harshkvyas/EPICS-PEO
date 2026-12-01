@@ -201,7 +201,12 @@
       guiding=false;reply='';guidedGames.add(game.id);displayGuide();
     }
     q('[data-skip]').onclick=()=>{skipGuide();canvas.focus({preventScroll:true});};
-    help.onclick=()=>{guiding=true;reply='';helpStep=0;update();displayGuide();if(foldDesk)desk.scrollIntoView({block:'nearest'});else showPlayArea();};
+    help.onclick=e=>{
+      guiding=true;reply='';helpStep=0;update();displayGuide();
+      if(e.detail>0){
+        if(foldDesk)desk.scrollIntoView({block:'nearest'});else showPlayArea();
+      }
+    };
     const clean=()=>{steer=null;steeringKeys.clear();held.clear();keyboard.clear();pointers.clear();taps.clear();inputs.forEach(b=>b.classList.remove('is-held'));};
     function update(input,oldStep=helpStep){
       const read=model.read();read.forEach((v,i)=>text(values[i],v));
@@ -414,27 +419,32 @@
         if(!started)toggle(true);
         if(!continuous(k))action(k);
         else if(e.detail===0){taps.set(k,.14);press(k,b);}
-        showPlayArea();
+        if(e.detail>0)showPlayArea();
       };
     }
     const map={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',a:'left',d:'right',w:'up',s:'down',' ':'act',e:'test'};
     const keydown=e=>{
-      if(e.altKey||e.ctrlKey||e.metaKey||!root.contains(e.target)||e.defaultPrevented||e.target.closest('select,input,textarea,.eq-paper-desk'))return;
+      const target=e.target;
+      if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||!(target instanceof Element))return;
+      if(!root.contains(target)&&target!==document.body&&target!==document.documentElement)return;
+      if(target.isContentEditable||target.closest('select,input,textarea,.eq-paper-desk'))return;
+      const k=map[e.key];
+      if(e.key===' '&&target.closest('button,summary'))return;
+      // A game key stays on the game screen even when a click moved focus to the page.
+      if(e.key===' '||(k&&e.key.startsWith('Arrow')))e.preventDefault();
       if(e.key==='Escape'&&started&&!done){toggle(!playing);return;}
       if(model.ended||(started&&!playing))return;
-      const k=map[e.key];
-      // Keep unused arrows from scrolling the page while the player is steering.
-      if(k&&e.key.startsWith('Arrow'))e.preventDefault();
       if(!Object.hasOwn(game.controls,k))return;
-      if(e.key===' '&&e.target.closest('button,a,summary'))return;
+      if(e.key===' '&&target.closest('a'))return;
       e.preventDefault();
+      returnToGame();
       if(!started)toggle(true);
       if(keyboard.has(k))return;
       keyboard.add(k);
       press(k,inputs.find(b=>b.dataset.input===k));
     };
     const keyup=e=>{const k=map[e.key];if(!k)return;keyboard.delete(k);release(k,inputs.find(b=>b.dataset.input===k));};
-    window.addEventListener('keydown',keydown);window.addEventListener('keyup',keyup);
+    window.addEventListener('keydown',keydown,true);window.addEventListener('keyup',keyup);
     window.addEventListener('blur',suspend);window.addEventListener('focus',returnToGame);
     window.addEventListener('pagehide',suspend);window.addEventListener('pageshow',returnToGame);
     root.addEventListener('pointerdown',beginPointer,true);root.addEventListener('click',preventRetargetedClick,true);root.addEventListener('keydown',returnToGame,true);
@@ -527,13 +537,13 @@
       }
     }
     q('[data-level]').onchange=e=>play(game,Number(e.target.value));
-    start.onclick=()=>{toggle(!playing);if(playing)showPlayArea();};q('[data-reset]').onclick=()=>play(game,level,bowHeavy);
+    start.onclick=e=>{toggle(!playing);if(playing&&e.detail>0)showPlayArea();};q('[data-reset]').onclick=()=>play(game,level,bowHeavy);
     const example=q('a[href="#ferry/bow-heavy"]');
     if(example)example.onclick=e=>{if(location.hash===example.hash){e.preventDefault();play(game,0,true);}};
     q('[data-pace]').onclick=e=>{slow=!slow;e.currentTarget.setAttribute('aria-pressed',slow);};
     const resize=new ResizeObserver(()=>dirty=true);resize.observe(canvas);
     session={gameId:game.id,world,refreshLevels,stop(keepWorld){cancelAnimationFrame(raf);clean();resize.disconnect();foldDesk?.destroy();if(!keepWorld)world.dispose();
-      window.removeEventListener('keydown',keydown);window.removeEventListener('keyup',keyup);
+      window.removeEventListener('keydown',keydown,true);window.removeEventListener('keyup',keyup);
       window.removeEventListener('blur',suspend);window.removeEventListener('focus',returnToGame);
       window.removeEventListener('pagehide',suspend);window.removeEventListener('pageshow',returnToGame);
       root.removeEventListener('pointerdown',beginPointer,true);root.removeEventListener('click',preventRetargetedClick,true);root.removeEventListener('keydown',returnToGame,true);
