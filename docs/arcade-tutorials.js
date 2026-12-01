@@ -68,7 +68,7 @@ const questTutorials = {
   ]
 };
 
-// Rivet responds to the move or test the player just made.
+// Pete responds to the move or test the player just made.
 const questCoaches = {
   racecar:{
     goal:(level,m)=>[

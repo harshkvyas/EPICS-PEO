@@ -94,8 +94,8 @@
         <canvas aria-label="${game.title} playing field" tabindex="0"></canvas>
         </div></div>
         <div class="eq-mentor" id="game-lesson" hidden>
-          <span class="eq-rivet" aria-hidden="true"></span>
-          <div class="eq-speech" role="status" aria-atomic="true"><strong class="eq-speaker">Rivet</strong>
+          <span class="eq-pete" aria-hidden="true"></span>
+          <div class="eq-speech" role="status" aria-atomic="true"><strong class="eq-speaker">Pete</strong>
             <div class="eq-lesson" hidden><p data-help-step></p></div><p class="eq-note" hidden></p>
           </div><button data-skip>Skip tips</button>
         </div><div class="eq-overlay" hidden></div>
@@ -244,7 +244,7 @@
         ${model.won&&model.stars?'<div class="eq-stars" aria-label="'+model.stars+' out of 3 stars">'+ '★'.repeat(model.stars)+'☆'.repeat(3-model.stars)+'</div>':''}
         <div class="eq-round-points">${model.won?'<strong data-award></strong>':''}<small data-arcade-points></small></div>
         <section class="eq-takeaway eq-mentor" data-mood="${model.won?'glad':'think'}">
-          <span class="eq-rivet" aria-hidden="true"></span><div class="eq-speech"><h2 class="eq-speaker">Rivet</h2><p></p></div>
+          <span class="eq-pete" aria-hidden="true"></span><div class="eq-speech"><h2 class="eq-speaker">Pete</h2><p></p></div>
         </section>
         <div class="eq-result-actions">
           ${model.won&&wins.size<levels.length?'<button class="eq-primary" data-next>Next level →</button>':''}
