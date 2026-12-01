@@ -131,14 +131,14 @@ class QuestWorld {
     this.drum(x,y+.55,z,.065,1.1,.065,'#414b58');
     this.box(x+.22,y+.94,z,.43,.28,.05,color);
   }
-  kart(x,y,z,color='#ed704b',yaw=0) {
+  kart(x,y,z,color='#ed704b',yaw=0,stockWing=true) {
     const c=Math.cos(yaw),s=Math.sin(yaw);
     const point=(dx,dy,dz)=>[x+dx*c+dz*s,y+dy,z-dx*s+dz*c];
     this.box(x,y+.26,z,.91,.27,1.22,color,0,yaw);
     this.box(...point(0,.43,.1),.54,.22,.5,'#354552',0,yaw);
     this.ball(...point(0,.66,.11),.45,.45,.45,'#fff4d4');
     this.box(...point(0,.66,-.08),.3,.13,.08,'#273c4c',0,yaw);
-    this.box(...point(0,.45,.59),1,.09,.22,'#283e4b',0,yaw);
+    if(stockWing)this.box(...point(0,.45,.59),1,.09,.22,'#283e4b',0,yaw);
     for(const dx of [-.48,.48]) for(const dz of [-.38,.4])
       this.drum(...point(dx,.21,dz),.41,.18,.41,'#29363e',0,yaw,Math.PI/2);
   }

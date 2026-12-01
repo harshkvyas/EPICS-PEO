@@ -78,20 +78,33 @@ test('crashes spend one life, slide off the road, and reset until lives run out'
   }
 });
 
-test('Sprint accelerates faster and the high wing trades speed for corner grip', () => {
-  const stock = boilerKart.create(2), sprint = boilerKart.create(2), wing = boilerKart.create(2);
-  sprint.fitParts('sprint', 'low');
-  wing.fitParts('stock', 'high');
-  for (let i = 0; i < 60; i++) {
-    for (const kart of [stock, sprint, wing]) kart.step(1 / 60, new Set());
+test('the three turbo kits each add acceleration and straight-line speed', () => {
+  const engines=['stock','turbo','twin','race-turbo'];
+  const fitted=engines.map(id=>{const kart=boilerKart.create(0);kart.fitParts(id,'low');return kart;});
+  for(const kart of fitted)for(let i=0;i<30;i++)kart.step(1/60,new Set());
+  for(let i=1;i<fitted.length;i++)assert.ok(fitted[i].speed>fitted[i-1].speed);
+  assert.equal(fitted[0].boost,0);
+  assert.ok(fitted[3].boost>fitted[1].boost);
+  const sameBoost=fitted[1].boost;
+  fitted[1].step(1/60,new Set(['act']));
+  assert.ok(fitted[1].boost<sameBoost);
+  for(const kart of fitted){kart.speed=30;kart.step(1/60,new Set());}
+  assert.deepEqual(fitted.map(kart=>kart.speed),[12,13.1,14,15.1]);
+});
+
+test('every bigger wing raises the corner grip limit while reducing top speed', () => {
+  const wings=['low','raised','wide','race-wing'];
+  const fitted=wings.map(id=>{
+    const kart=boilerKart.create(2);
+    kart.fitParts('stock',id);kart.speed=30;kart.step(1/60,new Set());kart.passed=2;return kart;
+  });
+  for(let i=1;i<fitted.length;i++){
+    assert.ok(fitted[i].speed<fitted[i-1].speed);
+    assert.ok(parseFloat(fitted[i].read()[3])>parseFloat(fitted[i-1].read()[3]));
   }
-  assert.ok(sprint.speed > stock.speed);
-  assert.ok(wing.speed < stock.speed);
-  stock.passed = 2;
-  wing.passed = 2;
-  assert.ok(parseFloat(wing.read()[3]) > parseFloat(stock.read()[3]));
-  wing.fitParts('sprint', 'low');
-  assert.equal(wing.wing, 'high');
+  fitted[2].fitParts('race-turbo','low');
+  assert.equal(fitted[2].wing,'wide');
+  assert.equal(fitted[2].engine,'stock');
 });
 
 test('puddles visibly slow the kart at any speed without taking a life', () => {

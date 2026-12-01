@@ -88,6 +88,14 @@
     const labels={up:'↑',left:'←',down:'↓',right:'→',act:'Space',test:'E'};
     const buttons=Object.entries(roundControls).filter(([k])=>game.id!=='ferry'||k!=='test').map(([k,name])=>`
       <button data-input="${k}"><kbd>${labels[k]}</kbd><b>${name}</b></button>`).join('');
+    const partSets=isKart?Object.entries(kartParts).map(([kind,parts],row)=>`
+      <fieldset class="eq-pit-family"><legend>${kind==='engine'?'Engine':'Rear wing'}</legend>
+        <div class="eq-pit-choices">${parts.map(({id,name},i)=>`
+          <button type="button" data-part="${id}" data-part-kind="${kind}" aria-pressed="false">
+            <span class="eq-pit-art" aria-hidden="true" style="--part-x:${i/3*100}%;--part-y:${row*100}%"></span>
+            <b>${name}</b><small></small>
+          </button>`).join('')}</div><p data-pit-tip="${kind}" aria-live="polite"></p>
+      </fieldset>`).join(''):'';
     const objective=coach.goal(level,model);
     root.innerHTML=`<section class="eq-play">
       <header class="eq-play-head"><div><a href="#" class="eq-back">← All games</a><h1 tabindex="-1">${game.title}</h1><p class="eq-objective">${objective}</p><small data-level-points>${levelReward()}</small></div>
@@ -108,14 +116,10 @@
         ${game.id==='ferry'?'<div class="eq-dock"><div class="eq-manifest" role="group" aria-label="Cargo bays">'+Array.from({length:4},(_,i)=>'<button data-bay="'+i+'"><small></small><b></b></button>').join('')+'</div><div class="eq-launchbar"><span data-launch-hint></span><button class="eq-primary" data-input="test">Sail</button></div></div>':''}
       </div><aside class="eq-console">
         <div class="eq-readings"></div>
-        ${isKart?`<fieldset class="eq-pit"><legend>Pit garage</legend>
-          <label>Engine<select data-kart-engine><option value="stock">Stock</option><option value="sprint">Sprint</option></select></label>
-          <label>Rear wing<select data-kart-wing><option value="low">Low</option><option value="high">High grip</option></select></label>
-          <p data-pit-note></p>
-        </fieldset>`:''}
         <button class="eq-primary" data-start>Play</button>
         <button class="eq-help" aria-controls="game-lesson" data-help>Show play tips</button>
         <div class="eq-options"><button data-reset>Restart</button><button data-pace aria-pressed="${slow}">Slow play</button></div>
+        ${isKart?`<details class="eq-pit" open><summary>Pit garage</summary>${partSets}</details>`:''}
       </aside></div>
       <div class="eq-inputs" role="group" aria-label="Game controls">${buttons}</div>
       ${game.id==='ferry'?'<details class="eq-idea"><summary>Try a tricky load</summary><a href="#ferry/bow-heavy">Put both crates up front</a></details>':''}
@@ -126,29 +130,36 @@
     const world=previous||new QuestWorld(q('canvas'),view),canvas=world.canvas;
     const sail=q('.eq-launchbar button'),dock=q('.eq-dock'),launchHint=q('[data-launch-hint]'),controls=q('.eq-inputs');
     const readings=q('.eq-readings'),score=q('[data-score]'),state=q('[data-state]');
-    const pit=q('.eq-pit'),engine=q('[data-kart-engine]'),wing=q('[data-kart-wing]');
+    const pit=q('.eq-pit'),partButtons=pit?[...pit.querySelectorAll('[data-part]')]:[];
     const kartSpeed=q('[data-kart-speed]'),kartCue=q('[data-kart-cue]');
+    const available=(kind,id)=>{
+      const i=kartParts[kind].findIndex(part=>part.id===id);
+      return i===0||i>0&&wins.has(i-1);
+    };
     function refreshPit(){
       if(!pit)return;
-      engine.options[1].disabled=!wins.has(0);
-      wing.options[1].disabled=!wins.has(1);
-      const engineChoice=wins.has(0)?kartSetup.engine:'stock',wingChoice=wins.has(1)?kartSetup.wing:'low';
       if(!started){
-        model.fitParts(engineChoice,wingChoice);
-        engine.value=engineChoice;
-        wing.value=wingChoice;
+        const engine=available('engine',kartSetup.engine)?kartSetup.engine:kartParts.engine[0].id;
+        const wing=available('wing',kartSetup.wing)?kartSetup.wing:kartParts.wing[0].id;
+        model.fitParts(engine,wing);
         dirty=true;
       }
-      const tip=model.engine==='sprint'&&model.wing==='high'?'Faster engine. More grip on bends.':
-        model.engine==='sprint'?'Sprint speeds up faster. Brake earlier.':
-        model.wing==='high'?'High grip helps on bends, but lowers top speed.':
-        !wins.has(0)?'Win Campus Loop for the Sprint engine.':
-        !wins.has(1)?'Win Rain Run for the High Grip wing.':'Try Sprint for speed or High Grip for tight bends.';
-      text(q('[data-pit-note]'),tip);
+      for(const b of partButtons){
+        const {part,partKind}=b.dataset,unlocked=available(partKind,part),equipped=model[partKind]===part;
+        b.disabled=started||!unlocked;
+        b.classList.toggle('is-locked',!unlocked);
+        b.setAttribute('aria-pressed',String(equipped));
+        text(b.lastElementChild,equipped?'Equipped':unlocked?'':'Win level '+kartParts[partKind].findIndex(item=>item.id===part));
+      }
+      for(const kind of Object.keys(kartParts)){
+        const part=kartParts[kind].find(item=>item.id===model[kind]);
+        text(q('[data-pit-tip="'+kind+'"]'),part.tip);
+      }
     }
     if(pit){
-      pit.onchange=()=>{
-        kartSetup.engine=engine.value;kartSetup.wing=wing.value;
+      for(const b of partButtons)b.onclick=()=>{
+        if(started||!available(b.dataset.partKind,b.dataset.part))return;
+        kartSetup[b.dataset.partKind]=b.dataset.part;
         refreshPit();update();
       };
       refreshPit();
@@ -253,8 +264,9 @@
     }
     function toggle(on,focusBoard=true){
       if(done)return;
+      if(pit&&!started)pit.open=false;
       playing=on;started=true;clean();last=0;
-      if(pit)pit.disabled=true;
+      refreshPit();
       text(start,on?'Pause':'Resume');inputs.forEach(b=>b.disabled=!on||model.ended);update();
       if(on){if(focusBoard)canvas.focus({preventScroll:true});window.arcadeSound?.('launch');}
     }
@@ -296,16 +308,18 @@
       done=true;playing=false;dirty=true;start.hidden=true;
       window.arcadeSound?.(model.won?'win':'land');update();
       overlay.hidden=false;mentor.hidden=true;
+      const unlocked=isKart&&earnedThisRound?[kartParts.engine[level+1],kartParts.wing[level+1]]:null;
       overlay.innerHTML=`<div class="eq-result ${model.won?'mission-finish':''}">
         <h1 tabindex="-1">${model.won?(wins.size===levels.length?game.title+' complete!':'Level '+(level+1)+' complete!'):'Try that round again'}</h1>
         ${model.won&&model.stars?'<div class="eq-stars" aria-label="'+model.stars+' out of 3 stars">'+ '★'.repeat(model.stars)+'☆'.repeat(3-model.stars)+'</div>':''}
         <div class="eq-round-points">${model.won?'<strong data-award></strong>':''}<small data-arcade-points></small></div>
-        ${isKart&&earnedThisRound&&level<2?'<p class="eq-part-award">'+(level===0?'Sprint engine':'High Grip wing')+' unlocked.</p>':''}
+        ${unlocked?'<p class="eq-part-award">'+unlocked[0].name+' and '+unlocked[1].name+' unlocked.</p>':''}
         <section class="eq-takeaway eq-mentor" data-mood="${model.won?'glad':'think'}">
           <span class="eq-pete" aria-hidden="true"></span><div class="eq-speech"><h2 class="eq-speaker">Pete</h2><p></p></div>
         </section>
         <div class="eq-result-actions">
           ${model.won&&wins.size<levels.length?'<button class="eq-primary" data-next>Next level →</button>':''}
+          ${unlocked?'<button data-equip-new>Try new parts</button>':''}
           <button data-again>Play again</button><a href="#">All games</a>
           ${model.won?'<button data-download-results>Download result</button>':''}
         </div></div>`;
@@ -313,6 +327,12 @@
       const resultTip=model.won?coach.win(model,level):coach.lose(model,level);
       text(overlay.querySelector('.eq-takeaway p'),resultTip);
       overlay.querySelector('[data-again]').onclick=()=>play(game,level,false,model.won?'':resultTip);
+      const tryParts=overlay.querySelector('[data-equip-new]');
+      if(tryParts)tryParts.onclick=()=>{
+        kartSetup.engine=unlocked[0].id;kartSetup.wing=unlocked[1].id;
+        play(game,level);
+        root.querySelector('[data-part="'+unlocked[0].id+'"]')?.focus();
+      };
       const next=overlay.querySelector('[data-next]');if(next)next.onclick=()=>play(game,levels.find(n=>!wins.has(n)));
       overlay.querySelector('h1').focus({preventScroll:true});
     }

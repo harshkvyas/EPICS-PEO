@@ -25,20 +25,61 @@ const boilerKartCourses=[
     seconds:28,wet:[2,5,8,11],hazards:{1:['tires',1],2:['sweeper',0],4:['puddle',0],6:['sweeper',1],7:['tires',0],8:['puddle',0],10:['sweeper',-1]},
     grass:'#b9ad8b',road:'#424749',shoulder:'#a68166',curb:'#c07046',building:'#9e8577'}
 ];
+const kartParts={
+  engine:[
+    {id:'stock',name:'Stock engine',tip:'Smooth power',speed:12,accel:2.8,boost:0,spool:1,color:'#65696c',turbos:0},
+    {id:'turbo',name:'Turbo',tip:'More speed on straights',speed:13.1,accel:3.05,boost:1.15,spool:.85,color:'#bf7547',turbos:1},
+    {id:'twin',name:'Twin turbo',tip:'Quicker boost',speed:14.0,accel:3.6,boost:1.42,spool:.65,color:'#658e9a',turbos:2},
+    {id:'race-turbo',name:'Race turbo',tip:'Fastest on straights',speed:15.1,accel:4.05,boost:1.75,spool:.50,color:'#ab5947',turbos:2}
+  ],
+  wing:[
+    {id:'low',name:'Low wing',tip:'Least drag',drag:0,downforce:0,width:1,height:.45,angle:.06,foils:1,color:'#47535c'},
+    {id:'raised',name:'Raised wing',tip:'More grip, a little slower',drag:.48,downforce:.16,width:1.13,height:.68,angle:.11,foils:1,color:'#bd9560'},
+    {id:'wide',name:'Wide wing',tip:'Extra grip, extra drag',drag:.9,downforce:.27,width:1.31,height:.69,angle:.16,foils:1,color:'#749eab'},
+    {id:'race-wing',name:'Race wing',tip:'Most grip, most drag',drag:1.4,downforce:.38,width:1.35,height:.78,angle:.21,foils:2,color:'#b17055'}
+  ]
+};
+function drawKartEngine(p,point,yaw,part,boost=0){
+  p.box(...point(0,.34,.47),.39,.30,.37,part.color,0,yaw);
+  p.box(...point(0,.50,.46),.35,.065,.29,'#3d4750',0,yaw);
+  for(const x of [-.105,0,.105])p.box(...point(x,.54,.46),.052,.028,.24,'#a4aaa6',0,yaw);
+  for(const x of (part.turbos===2?[-.242,.242]:part.turbos?[.238]:[])){
+    const z=part.id==='race-turbo'?.55:.49;
+    p.drum(...point(x,.465,z),.20,.15,.20,'#b2c0c0',Math.PI/2,yaw,0,'YXZ');
+    p.drum(...point(x,.465,z+.079),.125,.025,.125,boost>.6?'#ffd985':'#425961',Math.PI/2,yaw,0,'YXZ');
+    p.beam(point(x,.47,z-.07),point(x*.5,.57,.38),.075,'#a7bbbf');
+    p.beam(point(x,.43,z+.075),point(x,.34,.70),.058,'#7c9296');
+  }
+  if(part.id==='race-turbo')
+    p.box(...point(0,.58,.50),.39,.058,.19,'#ddb477',0,yaw);
+}
+function drawKartWing(p,point,yaw,part){
+  for(const side of [-1,1]){
+    const x=side*part.width*.30;
+    p.box(...point(x,(part.height+.28)/2,.70),.082,part.height-.28,.108,'#424a50',0,yaw);
+    p.box(...point(side*part.width*.5,part.height-(part.foils===2?.05:0),.70),.067,part.foils===2?.29:.19,.32,part.color,0,yaw);
+  }
+  p.box(...point(0,part.height,.70),part.width,.068,.29,part.color,part.angle,yaw,0,'YXZ');
+  if(part.foils===2)p.box(...point(0,part.height-.14,.73),part.width,.055,.22,'#ded0ad',part.angle,yaw,0,'YXZ');
+}
 function pitLane(level){
   const course=boilerKartCourses[level],{lanes,radii}=course;
   // At the grip limit, centripetal acceleration v²/r equals the tire friction limit μg.
   const m=round(lanes.length,'gates');
   const deadline=course.seconds??Infinity;
   const maxLives=3;
-  Object.assign(m,{lane:0,x:0,dist:0,passed:0,bumps:0,lives:maxLives,speed:8,elapsed:0,engine:'stock',wing:'low',finish:null,splash:0});
-  m.fitParts=(engine,wing)=>{
+  Object.assign(m,{lane:0,x:0,dist:0,passed:0,bumps:0,lives:maxLives,speed:8,elapsed:0,engine:'stock',wing:'low',boost:0,finish:null,splash:0});
+  let engine=kartParts.engine[0],wing=kartParts.wing[0];
+  m.fitParts=(engineId,wingId)=>{
     if(m.elapsed||m.ended)return;
-    m.engine=engine==='sprint'?'sprint':'stock';
-    m.wing=wing==='high'?'high':'low';
+    engine=kartParts.engine.find(part=>part.id===engineId)??kartParts.engine[0];
+    wing=kartParts.wing.find(part=>part.id===wingId)??kartParts.wing[0];
+    m.engine=engine.id;m.wing=wing.id;
   };
-  const maxSpeed=()=> (m.engine==='sprint'?14.2:12)-(m.wing==='high'?1.3:0);
-  const gripLimit=bend=>bend.limit*(m.wing==='high'?1.18:1);
+  const maxSpeed=()=>engine.speed-wing.drag;
+  // Downforce grows with speed squared, raising the speed the same turn can hold.
+  const gripLimit=bend=>!wing.downforce||!Number.isFinite(bend.limit)?bend.limit:
+    bend.limit/Math.sqrt(Math.max(.64,1-wing.downforce*(bend.limit/10)**2));
   const postedLimit=limit=>(Math.floor(limit*10)/10).toFixed(1)+' m/s';
   m.progressLabel=()=>m.score+' / '+m.goal+' gates · '+m.lives+(m.lives===1?' life':' lives');
   m.objective=['Clear eight gates and cross the finish line.','Beat the rain, ten gates, and the '+deadline+'-second clock.','Clear twelve gates and reach the finish in '+deadline+' seconds.'][level];
@@ -170,7 +211,9 @@ function pitLane(level){
     }
     const braking=keys.has('act');
     m.splash=Math.max(0,m.splash-dt);
-    m.speed=clip(m.speed+dt*(braking?-6.8:m.engine==='sprint'?4.25:2.8),4,maxSpeed());
+    m.boost=engine.boost?clip(m.boost+dt*(braking?-2.9:1/engine.spool),0,1):0;
+    const acceleration=engine.accel+engine.boost*m.boost-.28*wing.drag*(m.speed/12)**2;
+    m.speed=clip(m.speed+dt*(braking?-6.8:acceleration),4,maxSpeed());
     brake=braking;
     if(!m.reducedMotion)wheelAngle=(wheelAngle+m.speed*dt*2.5)%(2*Math.PI);
     m.elapsed+=dt;
@@ -183,7 +226,9 @@ function pitLane(level){
       m.finish={time:0};
       m.settleFor=celebrateFor;
       m.phaseLabel='Finished!';
-      m.takeaway=m.wing==='high'?'The taller wing gave you more grip in curves, but it slowed you on straights.':'Wide turns let you go faster. Braking helps the tires hold tight turns.';
+      m.takeaway=wing.downforce?'Your wing helped the tires grip in turns. It also added drag on straights.':
+        engine.boost?'Your turbo helped on straights. The tires still needed you to brake in tight turns.':
+        'Wide turns let you go faster. Braking helps the tires hold tight turns.';
       m.end(true,'You crossed the finish line!');
       return;
     }
@@ -410,7 +455,7 @@ function pitLane(level){
     const steer=m.reducedMotion||skid?0:(m.lane*1.8-m.x)*.16;
     const yaw=-kart.angle-steer-spin;
     const [x,y,z]=offset(kart,kartSide,.055+lift);
-    p.kart(x,y,z,m.engine==='sprint'?'#d3a346':'#d66845',yaw);
+    p.kart(x,y,z,engine.turbos?'#d3a346':'#d66845',yaw,false);
     const back=Math.cos(yaw),sideways=Math.sin(yaw);
     const kartPoint=(dx,dy,dz)=>[x+dx*back+dz*sideways,y+dy,z-dx*sideways+dz*back];
     if(m.splash>0&&!m.reducedMotion)for(const side of [-1,1])for(let n=0;n<4;n++){
@@ -420,17 +465,8 @@ function pitLane(level){
     }
     p.box(...kartPoint(0,.415,-.39),.49,.062,.34,'#f2deae',0,yaw);
     p.box(...kartPoint(0,.449,-.4),.14,.013,.21,'#303637',0,yaw);
-    p.box(...kartPoint(0,.365,.48),.34,.26,.36,m.engine==='sprint'?'#a3b2b6':'#444b4a',0,yaw);
-    if(m.engine==='sprint'){
-      for(const side of [-1,1])p.drum(...kartPoint(side*.20,.39,.56),.092,.30,.092,'#adb8b6',Math.PI/2,yaw,0,'YXZ');
-    }
-    if(m.wing==='high'){
-      for(const side of [-1,1]){
-        p.box(...kartPoint(side*.33,.61,.57),.105,.37,.115,'#333a3c',0,yaw);
-        p.box(...kartPoint(side*.57,.79,.57),.09,.19,.32,'#ba8e45',0,yaw);
-      }
-      p.box(...kartPoint(0,.79,.57),1.16,.075,.30,'#d8b574',.14,yaw,0,'YXZ');
-    }
+    drawKartEngine(p,kartPoint,yaw,engine,m.boost);
+    drawKartWing(p,kartPoint,yaw,wing);
     for(const side of [-1,1]){
       p.box(...kartPoint(side*.31,.32,.62),.23,.12,.06,brake?'#ff4b32':'#802f26',0,yaw);
       for(const axle of [-.38,.4]){
