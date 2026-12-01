@@ -36,7 +36,7 @@
   }
   function stop(keepWorld=false){session?.stop(keepWorld);session=null;}
   const text=(el,value)=>{if(el.textContent!==String(value))el.textContent=value;};
-  const artVersion={flight:'paper-fold',racecar:'pit-garage',circuit:'wire-loop',balance:'gear-works'};
+  const artVersion={flight:'paper-fold',racecar:'pit-garage',circuit:'wire-loop',balance:'gear-works',bridge:'bridge-types'};
   const image=id=>'assets/arcade/'+id+'.webp?v='+(artVersion[id]??'design-tests');
   function home(focus=false){
     stop();const progress=readProgress();
@@ -65,6 +65,7 @@
     const previousTop=previous?.canvas.getBoundingClientRect().top;
     stop(Boolean(previous));lastGame=game.id;
     const model=game.create(level),held=new Set(),pointers=new Map(),keyboard=new Set(),taps=new Map();
+    const roundControls=model.controls?{...game.controls,...model.controls}:game.controls;
     const isKart=game.id==='racecar';
     const levelName=n=>(n+1)+' · '+questLevelNames[game.id][n]+(wins.has(n)?' ✓':'');
     if(bowHeavy){
@@ -85,7 +86,7 @@
     let reply=retryTip,replyUntil=5,replyMood='think';
     let helpStep=0,guiding=!guidedGames.has(game.id);
     const labels={up:'↑',left:'←',down:'↓',right:'→',act:'Space',test:'E'};
-    const buttons=Object.entries(game.controls).filter(([k])=>game.id!=='ferry'||k!=='test').map(([k,name])=>`
+    const buttons=Object.entries(roundControls).filter(([k])=>game.id!=='ferry'||k!=='test').map(([k,name])=>`
       <button data-input="${k}"><kbd>${labels[k]}</kbd><b>${name}</b></button>`).join('');
     const objective=coach.goal(level,model);
     root.innerHTML=`<section class="eq-play">
@@ -315,7 +316,7 @@
       overlay.querySelector('h1').focus({preventScroll:true});
     }
     function action(k){
-      if(!playing||model.ended||!Object.hasOwn(game.controls,k))return;
+      if(!playing||model.ended||!Object.hasOwn(roundControls,k))return;
       const showMove=guiding&&!model.run&&(!desk||model.canFold());
       const oldStep=helpStep;
       const before=showMove?steps[helpStep].observe?.(model):undefined;
@@ -434,7 +435,7 @@
       if(e.key===' '||(k&&e.key.startsWith('Arrow')))e.preventDefault();
       if(e.key==='Escape'&&started&&!done){toggle(!playing);return;}
       if(model.ended||(started&&!playing))return;
-      if(!Object.hasOwn(game.controls,k))return;
+      if(!Object.hasOwn(roundControls,k))return;
       if(e.key===' '&&target.closest('a'))return;
       e.preventDefault();
       returnToGame();

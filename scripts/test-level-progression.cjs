@@ -22,16 +22,50 @@ test('every level has a distinct name in its game', () => {
   }
 });
 
-test('the quarry bridge needs the shown slant in each section', () => {
+test('a beam that bends without a pier can hold the cart with a middle pier', () => {
+  const bridge=create('bridge',0);
+  bridge.input('test');
+  tick(bridge,190);
+  assert.equal(bridge.won,false);
+  assert.match(bridge.notice,/beam bent/);
+  bridge.input('act');
+  bridge.input('test');
+  tick(bridge,180);
+  assert.ok(bridge.won,bridge.notice);
+  assert.equal(bridge.stars,3);
+});
+
+test('the truss bridge needs the shown slant in each section', () => {
   const bridge = create('bridge', 1);
   for (const key of ['act', 'right', 'act', 'test']) bridge.input(key);
   tick(bridge, 180);
   assert.equal(bridge.won, false);
   assert.match(bridge.notice, /╲.*middle/);
-  for (const key of ['act', 'down', 'act', 'test']) bridge.input(key);
+  for (const key of ['act', 'down', 'act', 'right', 'up', 'act', 'test']) bridge.input(key);
   tick(bridge, 180);
   assert.equal(bridge.won, true, bridge.notice);
   assert.equal(bridge.stars, 3);
+});
+
+test('a suspension bridge needs both anchors and evenly spaced hangers', () => {
+  const bridge=create('bridge',2);
+  bridge.reducedMotion=true;
+  const place=x=>{assert.ok(bridge.selectBay(x));bridge.input('act');};
+  place(-4.05);
+  bridge.input('test');
+  assert.match(bridge.notice,/right anchor/);
+  place(4.05);
+  for(const x of [-2.4,-1.2,0])place(x);
+  place(2.4);
+  assert.match(bridge.notice,/three short cables are in use/);
+  bridge.input('test');
+  assert.match(bridge.notice,/Spread your short cables/);
+  place(-2.4);
+  place(1.2);
+  bridge.input('test');
+  tick(bridge,180);
+  assert.ok(bridge.won,bridge.notice);
+  assert.match(bridge.takeaway,/anchors.*short cables/);
 });
 
 test('Paper Pilot headwinds shorten the same throw as the levels progress', () => {

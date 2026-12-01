@@ -21,8 +21,8 @@ const questTutorials = {
     {text:'Test the frame and watch the roof.',keys:['test'],accept:m=>Boolean(m.run)}
   ],
   bridge: [
-    {text:'Put a brace where you see gold.',keys:['act']},
-    {text:'Test the bridge with the cart.',keys:['test']}
+    {text:'Tap a gold spot to add a part.',keys:['act']},
+    {text:'Tap Test bridge to send the cart.',keys:['test']}
   ],
   'train-yard': [
     {text:'Turn a track so its ends line up.',keys:['act']},
@@ -180,13 +180,9 @@ const questCoaches = {
   },
   bridge:{
     goal:(level,m)=>m.objective,
-    react:(m,event)=>{
-      if(event==='feedback')return m.notice;
-      if(event==='left'||event==='right')return 'You picked the '+m.read()[3]+' section.';
-      return '';
-    },
+    react:(m,event)=>['feedback','act','test','up','down'].includes(event)?m.notice:'',
     win:m=>m.takeaway,
-    lose:()=> 'Match the gold marks where the cart stopped.'
+    lose:m=>m.notice
   },
   'train-yard':{
     goal:level=>[
