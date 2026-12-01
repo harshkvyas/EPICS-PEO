@@ -1,5 +1,26 @@
 # Engineer Quest
 
+[Open the website](https://harshkvyas.github.io/EPICS-PEO/) · [Browse the live website source](docs/)
+
+Engineer Quest is the EPICS PEO engineering exploration website. Students can play engineering games in grades K–5 or explore engineering interests with the middle and high school quizzes.
+
+## Edit the website
+
+| What you want to change | File on GitHub |
+| --- | --- |
+| Homepage text and navigation | [Edit the homepage](https://github.com/harshkvyas/EPICS-PEO/edit/main/docs/index.html) |
+| K–5 arcade landing page | [Edit the arcade page](https://github.com/harshkvyas/EPICS-PEO/edit/main/docs/elementary.html) |
+| Grades 6–8 quiz questions | [Edit the middle school quiz](https://github.com/harshkvyas/EPICS-PEO/edit/main/docs/middle.js) |
+| Grades 9–12 quiz logic and questions | [Edit the high school quiz](https://github.com/harshkvyas/EPICS-PEO/edit/main/docs/app.js) |
+
+Sign in to GitHub, open an edit link, and select **Commit changes** when you're done. Collaborators can commit to a branch and open a pull request. Other contributors can use GitHub's fork and pull request flow. GitHub Pages publishes changes when they reach the `docs/` folder on `main`.
+
+To preview locally, run `python3 -m http.server 8000 --directory docs` from the repository root and open `http://localhost:8000/`.
+
+## Earlier version
+
+The files at the repository root contain the earlier version. The email delivery notes below apply to that version.
+
 ## Results email delivery
 
 The Grades 6–8 and Grades 9–12 quizzes show an **Email these results to yourself** form after the results. The browser does not use cookies, `localStorage`, analytics, or a database for this flow. With no server endpoint configured, it opens a prefilled message in the visitor's email app and clears the address from the page immediately. The visitor then sends the message from their email app.

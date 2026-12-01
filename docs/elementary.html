@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://www.purdue.edu https://use.typekit.net https://p.typekit.net; img-src 'self' data:; font-src 'self' https://www.purdue.edu https://use.typekit.net; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="assets/purdue/favicon.ico" />
+    <title>Engineering games | Engineer Quest</title>
+    <link rel="stylesheet" href="styles.css?v=mission12" />
+    <link rel="stylesheet" href="games.css" />
+    <link rel="stylesheet" href="purdue-brand.css?v=engineering-levels" />
+    <link rel="stylesheet" href="quest-arcade.css?v=level-points" />
+  </head>
+  <body class="quest-page game-page">
+    <a class="skip-link" href="#quest">Skip to content</a>
+    <header class="ofe-header">
+      <div class="ofe-masthead">
+        <a class="purdue-signature" href="https://www.purdue.edu/"><img src="assets/purdue/purdue-university.svg" alt="Purdue University home" width="190" height="50" /></a>
+        <a class="ofe-unit" href="index.html">Engineer Quest</a>
+      </div>
+      <nav class="ofe-nav" aria-label="Primary navigation">
+        <a href="index.html">Engineer Quest</a>
+        <a href="elementary.html" aria-current="page">Grades K-5</a>
+        <a href="middle.html">Grades 6-8</a>
+        <a href="high.html">Grades 9-12</a>
+        <a href="index.html#educators">For educators</a>
+        <a href="https://www.purdue.edu/futureengineers/engineeringmajors/">Purdue engineering majors <span aria-hidden="true">↗</span></a>
+      </nav>
+    </header>
+    <main tabindex="-1" class="quest-main eq-main" id="quest"></main>
+    <script src="assets/vendor/three-0.160.1.min.js"></script>
+    <script src="purdue-majors.js"></script>
+    <script src="arcade-world.js?v=engineering-levels"></script>
+    <script src="arcade-games.js?v=design-tests"></script>
+    <script src="quest-arcade.js?v=level-points"></script>
+    <footer class="ofe-footer">
+      <div class="footer-intro"><p class="eyebrow">Keep exploring</p><h2>Explore Purdue Engineering</h2><a href="https://www.purdue.edu/futureengineers/">Office of Future Engineers <span aria-hidden="true">→</span></a></div>
+      <div class="footer-details"><p><strong>Engineer Quest</strong><br />An engineering exploration project for K-12 students.<br />Results reflect interests, not ability or admission eligibility.</p>
+      <details id="privacy"><summary>Your information and saved progress</summary><p>No account, name, or email is requested. Quiz answers stay in this browser tab, and downloads are created on your device. Neither is sent to Purdue or saved to a server. Reload to reset answers; your browser may restore a page when you use Back.</p><p>Your completed elementary levels and their points stay in this browser until you clear your progress. On a shared device, the progress may belong to another student. This app includes no analytics or email service. The website host may keep access logs; Purdue pages have their own privacy practices.</p><button type="button" class="clear-progress" data-clear-progress>Clear saved game progress</button><p role="status" data-storage-status></p></details>
+      <p>Accessibility assistance: <a href="mailto:ocr@purdue.edu">ocr@purdue.edu</a>. For an activity you cannot use, ask your teacher for an alternative.</p><nav aria-label="University information"><a href="https://www.purdue.edu/home/privacy-notice/">Purdue privacy notice</a><a href="https://www.purdue.edu/home/accessibility/">Purdue accessibility</a></nav></div>
+    </footer>
+    <script defer src="assets/vendor/pdf-lib.min.js"></script>
+    <script defer src="results-pdf.js?v=engineering-levels"></script>
+    <script src="ofe-common.js?v=level-points"></script>
+  </body>
+</html>
