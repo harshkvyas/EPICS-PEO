@@ -36,7 +36,7 @@
   }
   function stop(keepWorld=false){session?.stop(keepWorld);session=null;}
   const text=(el,value)=>{if(el.textContent!==String(value))el.textContent=value;};
-  const artVersion={flight:'paper-fold',racecar:'pit-garage',circuit:'wire-loop'};
+  const artVersion={flight:'paper-fold',racecar:'pit-garage',circuit:'wire-loop',balance:'gear-works'};
   const image=id=>'assets/arcade/'+id+'.webp?v='+(artVersion[id]??'design-tests');
   function home(focus=false){
     stop();const progress=readProgress();
@@ -375,7 +375,7 @@
         if(wasAnimating&&!model.run&&!model.animating)dirty=true;
         uiTime+=dt;if(uiTime>.09){update();uiTime=0;}
       }
-      const idlePuzzle=(game.id==='circuit'||game.id==='train-yard')&&!model.animating&&!model.run&&!settleRemaining;
+      const idlePuzzle=(game.id==='circuit'||game.id==='train-yard'||game.id==='balance')&&!model.animating&&!model.run&&!settleRemaining;
       const drawDue=!world.ctx||now+.1>=nextPaint;
       if(dirty||(running&&!idlePuzzle&&drawDue)){
         world.draw(model,elapsed);dirty=false;
@@ -509,10 +509,9 @@
       }
       if(id==='flight')return;
       if(id==='balance'){
-        const pt=hit(e,horizontal,1.5);if(!pt||pt.x<.35)return;
-        const slot=clip(Math.round(pt.x/.88),1,4);
-        const move=slot-model.slot;
-        for(let n=0;n<Math.abs(move);n++)action(move>0?'right':'left');
+        const pt=hit(e,horizontal,.67);
+        const gear=pt&&model.pickGear(pt.x,pt.z);
+        if(gear)action(gear);
         return;
       }
       if(id!=='racecar'&&id!=='factory')return;

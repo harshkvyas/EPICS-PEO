@@ -2437,103 +2437,140 @@ function parcelLine(level){
     }
   };return m;
 }
-function balance(level){
-  const m=round(3,'loads');
-  const tasks=[
-    [[[2,1]],[[2,2]],[[3,1]]],
-    [[[3,2]],[[4,1]],[[2,2],[1,4]]],
-    [[[3,1],[1,3]],[[2,1],[2,3]],[[3,2],[2,3]]]
-  ][level];
-  Object.assign(m,{slot:1,weight:1,tilt:0});
-  let sled=1,matched=null;
-  const onBeam=[1,0,0];
-  m.objective=level===2?'Counterbalance both loads with a single stack.':'Find a counterweight for each of the three loads.';
-  const loads=()=>tasks[Math.min(m.score,2)];
-  const target=()=>loads().reduce((sum,[force,arm])=>sum+force*arm,0);
-  const stackLabel=(count,mark)=>count+' at mark '+mark;
-  const stacks=new Map(tasks.map(set=>[set,set.flatMap(([mass,arm])=>Array.from({length:mass},(_,i)=>[arm,i]))]));
-  const discCount=Math.max(...Array.from(stacks.values(),set=>set.length));
-  const rackX=i=>-3.85+i*.73;
-  const coinPose=(stack,i)=>{
-    if(!stack)return [rackX(i),.37,-1.45,0];
-    const [arm,n]=stack,x=-arm*.88,h=.30+n*.35,a=m.tilt;
-    return [x*Math.cos(a)-h*Math.sin(a),1.5+x*Math.sin(a)+h*Math.cos(a),0,a];
+function gearWorks(level){
+  const stages=[
+    {goal:'Make the fan spin fast enough.',speed:1.2,pull:0,start:[1,1],ground:'#a4b9af',edge:'#6f8883'},
+    {goal:'Pick gears that can lift the heavy crate.',speed:0,pull:1.5,start:[1,1],ground:'#c4b08c',edge:'#8d775e'},
+    {goal:'Get the cart up the hill fast enough.',speed:.72,pull:1.25,start:[0,2],ground:'#98a8b8',edge:'#5d7286'}
+  ];
+  const stage=stages[level],m=round(1,'job'),sizes=['Small','Medium','Large'];
+  const teeth=[12,18,24],pitch=.047,gearZ=.75,center=-.72;
+  const colors=['#d9af62','#6f9cbe'];
+  const gear=stage.start.slice(),turn=[0,0];
+  const duration=2.35,driveRate=2.4;
+  let changed=-1,swap=0,travel=0,result=null;
+  m.objective=stage.goal;
+  m.notice='Change a gear, then run the machine.';
+  m.pickGear=(x,z)=>{
+    if(Math.abs(x-center)>=2.55||Math.abs(z-gearZ)>=1.18)return null;
+    const contact=center+(teeth[gear[0]]-teeth[gear[1]])*pitch/2;
+    return x<contact?'left':'right';
   };
-  let shown=loads(),transfer=1;
-  let leftDiscs=Array.from({length:discCount},(_,i)=>coinPose(stacks.get(shown)[i],i)),origins=leftDiscs;
   m.input=k=>{
-    if(m.ended)return;
-    matched=null;
-    if(k==='left'||k==='right')m.slot=clip(m.slot+(k==='left'?-1:1),1,4);
-    if(k==='up'||k==='down')m.weight=clip(m.weight+(k==='up'?1:-1),1,3);
-    if(k==='act'){
-      const torque=m.slot*m.weight;
-      if(torque===target()){
-        if(!m.reducedMotion)matched={loads:loads(),slot:m.slot,weight:m.weight,time:.55};
-        m.point('The beam balances.');
-        if(m.won){
-          m.takeaway='Moving the orange weights to mark '+m.slot+' balanced both sides.';
-          m.settleFor=.48;
-        }
-        else{m.slot=1;m.weight=1;}
-      }
-      else m.notice=torque<target()?'Left side dips. Slide the orange stack out or add weight.':'Right side dips. Slide the orange stack in or remove weight.';
+    if(m.run||m.ended)return;
+    if(k==='left'||k==='right'){
+      changed=k==='left'?0:1;
+      gear[changed]=(gear[changed]+1)%teeth.length;
+      turn.fill(0);swap=m.reducedMotion?0:1;travel=0;result=null;
+      m.animating=swap>0;
+      m.notice=(changed?'Blue':'Gold')+' gear is '+sizes[gear[changed]].toLowerCase()+'.';
+      return;
     }
+    if(k!=='act')return;
+    const speed=teeth[gear[0]]/teeth[gear[1]],pull=1/speed;
+    const strong=pull>=stage.pull,fast=speed>=stage.speed;
+    m.run={time:0,speed,strong,fast};
+    travel=0;result=null;
+    m.notice=level===0?'Watch how fast the fan spins.':level===1?'Can the crate reach the top?':'Watch the cart climb.';
+    if(m.reducedMotion)m.step(duration);
   };
-  m.step=m.settle=dt=>{
-    if(matched){matched.time-=dt;if(m.reducedMotion||matched.time<=0)matched=null;}
-    const mark=matched?.slot??m.slot,weight=matched?.weight??m.weight;
-    sled+=clip(mark-sled,-9*dt,9*dt);
-    for(let i=0;i<onBeam.length;i++)onBeam[i]+=clip(Number(i<weight)-onBeam[i],-3*dt,3*dt);
-    const torque=m.reducedMotion?m.slot*m.weight:sled*onBeam.filter(t=>t>=.99).length;
-    const a=m.ended||matched?0:clip((target()-torque)*.043,-.24,.24);
-    m.tilt=m.reducedMotion?a:m.tilt+(a-m.tilt)*(1-Math.exp(-6*dt));
-    const next=matched?.loads??loads();
-    if(next!==shown){shown=next;origins=leftDiscs;transfer=0;}
-    transfer=m.reducedMotion?1:Math.min(1,transfer+dt*2.2);
-    const progress=transfer*transfer*(3-2*transfer);
-    leftDiscs=Array.from({length:discCount},(_,i)=>{
-      const to=coinPose(stacks.get(shown)[i],i);
-      if(transfer===1)return to;
-      const from=origins[i],lift=Math.min(.55,Math.hypot(to[0]-from[0],to[2]-from[2]))*Math.sin(transfer*Math.PI);
-      return to.map((value,j)=>from[j]+(value-from[j])*progress+(j===1?lift:0));
-    });
+  m.step=dt=>{
+    swap=Math.max(0,swap-dt*4.6);
+    m.animating=swap>0;
+    if(!m.run)return;
+    const run=m.run,step=Math.min(dt,duration-run.time);
+    run.time+=step;
+    // The teeth move at the same speed at contact, in opposite directions.
+    if(run.strong){turn[0]+=driveRate*step;turn[1]-=driveRate*step*run.speed;}
+    travel=run.strong?clip(run.time/duration*(run.fast?1:run.speed/stage.speed),0,1):0;
+    if(run.time<duration)return;
+    result=run;m.run=null;
+    if(run.strong&&run.fast){
+      m.takeaway=[
+        'A bigger gold gear turned the smaller blue gear faster.',
+        'A small gold gear turned a bigger blue gear. It went slower but could lift more.',
+        'One pair gave the cart enough pull to climb and enough speed to reach the top.'
+      ][level];
+      m.point(['The fan is spinning fast!','The crate made it to the top!','The cart made it up the hill!'][level]);
+      return;
+    }
+    if(!run.strong)m.notice='Need more pull. Try a bigger blue gear or a smaller gold gear.';
+    else m.notice='Too slow. Try a bigger gold gear or a smaller blue gear.';
   };
-  m.read=()=>['Blue weights',(matched?.loads??loads()).map(([count,mark])=>stackLabel(count,mark)).join(', '),'Orange weights',stackLabel(matched?.weight??m.weight,matched?.slot??m.slot)];
+  m.read=()=>result?
+    ['Speed',result.fast?'Fast enough':'Too slow','Pull',result.strong?'Strong enough':'Too weak']:
+    ['Gold gear',sizes[gear[0]],'Blue gear',sizes[gear[1]]];
   m.draw=p=>{
-    p.base(9,4.6,['#c6d2b8','#c7b497','#a0b0bd'][level],['#8fa28c','#89765e','#647786'][level]);
-    if(level===0)p.cone(0,.75,0,1.65,1.5,1.48,'#68909a');
-    else{
-      p.box(0,.15,0,1.44,.29,1.25,'#4a6676');
-      for(const side of [-1,1]){
-        p.beam([side*.62,.24,level===2?-.32:0],[0,1.48,0],.18,'#6f8792');
-        if(level===2)p.beam([side*.62,.24,.49],[0,1.48,0],.13,'#ad946b');
+    p.base(8.9,5.32,stage.ground,stage.edge);
+    p.box(center,.135,gearZ,5.15,.26,2.48,'#475d66');
+    p.box(center,.276,gearZ,5.05,.045,2.34,'#73878b');
+    const radii=gear.map(n=>teeth[n]*pitch);
+    const distance=radii[0]+radii[1];
+    const shafts=[center-distance/2,center+distance/2];
+    for(const [i,x] of shafts.entries()){
+      const z=gearZ,r=radii[i],count=teeth[gear[i]];
+      const y=.59+(i===changed?.38*Math.sin(Math.PI/2*swap):0);
+      const strain=m.run&&!m.run.strong&&!m.reducedMotion?.046*Math.sin(m.run.time*36):0;
+      const angle=(m.reducedMotion?0:turn[i]+strain*(i?-(m.run?.speed??1):1))+(i?Math.PI-Math.PI/count:0);
+      const color=colors[i];
+      p.drum(x,.322,z,.55,.1,.55,'#43565f');
+      p.drum(x,(.32+y)/2,z,.15,y-.29,.15,'#aeb5a7');
+      p.drum(x,y,z,2*r-.085,.21,2*r-.085,color);
+      for(let t=0;t<count;t++){
+        const a=angle+t*2*Math.PI/count;
+        p.box(x+r*Math.cos(a),y,z+r*Math.sin(a),.16,.21,.155,color,0,-a);
       }
+      p.ring(x,y+.111,z,1.48*r,1.48*r,.50,'#485e65',-Math.PI/2);
+      p.drum(x,y+.157,z,.29,.12,.29,'#364951');
+      p.box(x+.46*r*Math.cos(angle),y+.118,z+.46*r*Math.sin(angle),.18,.035,.16,'#f9e7bc',0,-angle);
     }
-    const a=m.tilt;
-    const at=(x,h)=>[x*Math.cos(a)-h*Math.sin(a),1.5+x*Math.sin(a)+h*Math.cos(a)];
-    p.box(0,1.5,0,8.2,.24,.8,'#b0835e',0,0,a);
-    for(let n=-4;n<=4;n++){const [x,y]=at(n*.88,.14);p.box(x,y,0,.052,.025,.77,'#fbe3a6',0,0,a);}
-    if(level===2)for(const [,arm] of (matched?.loads??loads())){
-      const place=at(-arm*.88,.14);
-      p.box(place[0],place[1],.30,.57,.023,.115,'#8cb9ca',0,0,a);
+    // The motor and its drive shafts stay visible while the gears turn.
+    p.box(-3.49,.51,-.88,1.19,.94,1.12,'#546771');
+    p.box(-3.49,1.01,-.88,1.26,.11,1.18,'#758b8e');
+    for(let i=0;i<5;i++)p.box(-3.85+i*.18,.55,-.304,.062,.45,.035,'#3a505c');
+    p.ball(-3.86,1.13,-.84,.21,.21,.21,m.run&&!m.run.strong?'#e49459':'#98c8a4');
+    p.beam([-3.28,.27,-.32],[shafts[0],.27,.10],.145,'#ba9d66');
+    p.beam([shafts[1],.24,-.02],[2.64,.24,-.54],.16,'#698997');
+    if(level===0){
+      const x=2.90,y=1.45,z=-.55,a=m.reducedMotion?0:-turn[1];
+      p.box(x,.12,z,1.63,.23,1.43,'#64767c');
+      p.beam([x,.24,z],[x,y,z],.20,'#496675');
+      p.ring(x,y,z,1.93,1.93,.72,'#506b7b');
+      p.ring(x,y,z-.16,1.93,1.93,.54,'#8ca7b2');
+      for(let i=0;i<4;i++){
+        const t=a+i*Math.PI/2;
+        p.box(x+.46*Math.cos(t),y+.46*Math.sin(t),z+.01,.62,.26,.10,'#91bcc3',0,0,t+.25);
+      }
+      p.drum(x,y,z+.10,.38,.20,.38,'#c8a870',Math.PI/2);
+      for(let i=0;i<3;i++){
+        const flow=m.run?.strong&&!m.reducedMotion?Math.sin(m.run.time*13-i*.8)*Math.min(.13,.064*m.run.speed):0;
+        const yLine=.81+i*.45;
+        p.beam([x+.93,yLine,z+.32],[x+1.47,yLine+.14+flow,z+.42],.054,'#eadbaa');
+      }
+    }else if(level===1){
+      const x=2.96,z=-.55,y=.30+1.25*travel;
+      for(const dx of [-.82,.82]){
+        p.box(x+dx,1.20,z,.17,2.4,.31,'#687d87');
+        p.box(x+dx,.11,z,.33,.22,.84,'#546a70');
+      }
+      p.box(x,2.34,z,1.82,.19,.58,'#9a8056');
+      p.beam([x,2.26,z],[x,y+.79,z],.065,'#56696c');
+      p.box(x,y,z,1.48,.16,1.05,'#a4865a');
+      p.crate(x,y+.08,z,.70,'#b97e4f');
+      p.box(x+.84,1.57,z+.18,.18,.13,.092,palette.gold);
+    }else{
+      const x0=.08,x1=3.82,z=-1.68,y0=.19,y1=1.07;
+      for(const dx of [.44,1.25,2.06,2.87,3.68]){
+        const y=y0+(dx-x0)/(x1-x0)*(y1-y0);
+        p.box(dx,y/2,z,.22,y,1.07,'#627b88');
+      }
+      for(const side of [-1,1])p.beam([x0,y0,z+side*.45],[x1,y1,z+side*.45],.125,'#c6a874');
+      const x=x0+.43+(x1-x0-.95)*travel,y=y0+(x-x0)/(x1-x0)*(y1-y0);
+      p.kart(x,y,z,'#bc8053',-Math.PI/2);
+      p.flag(x1-.08,y1,z-.52,'#d9af62');
     }
-    p.box(-3.85+.365*(discCount-1),.09,-1.45,discCount*.73+.1,.18,.85,'#818a7d');
-    for(let i=0;i<discCount;i++){
-      const [x,y,z,angle]=m.reducedMotion?coinPose(stacks.get(loads())[i],i):leftDiscs[i];
-      p.drum(x,y,z,.66,.35,.66,'#668ca5',0,0,angle);
-    }
-    const mark=(m.reducedMotion?m.slot:sled)*.88,seat=at(mark,.16);
-    p.box(seat[0],seat[1],0,.8,.08,.79,'#5c7071',0,0,a);
-    p.box(2.75,.095,1.4,2.25,.19,.83,'#777e70');
-    for(let i=0;i<onBeam.length;i++){
-      const home=2.05+i*.70,f=m.reducedMotion?Number(i<m.weight):onBeam[i],end=at(mark,.36+i*.35);
-      p.drum(home,.215,1.4,.57,.05,.57,'#555f58');
-      p.drum(home+(end[0]-home)*f,.40+(end[1]-.40)*f+.8*Math.sin(Math.PI*f),1.4*(1-f),.66,.35,.66,'#d58b66',0,0,a*f);
-    }
-    p.drum(0,1.49,.46,.32,.12,.32,'#e4c374',Math.PI/2);
-    for(const side of [-1,1])p.box(side*3.68,.13,-1.55,.64,.26,.65,'#b3b596');
-  };return m;
+  };
+  return m;
 }
 const gameGroups=['Vehicles','Build & balance','Field work','Machines & logic'];
 const dpad={up:'Up',left:'Left',down:'Down',right:'Right'};
@@ -2556,7 +2593,7 @@ const questGames=[
   challenge('rover','Warehouse Rover',3,'Computer Engineering','Push crates onto gold pads before your moves run out.','Drive behind each crate to push it. Use Undo if it gets stuck.','Driving to the far side of a crate takes moves too. A shorter path saves them.',{...dpad,act:'Undo'},warehouse,{camera:[.7,12,10]}),
   challenge('circuit','Light Switch Lab',3,'Electrical Engineering','Join the wires and light the lamp.','Tap a wire tile to turn it. Line up its ends with the wires beside it.','A battery lights a lamp when the wires make a closed loop.',{left:'Previous wire',right:'Next wire',act:'Turn wire'},circuit,{camera:[1.18,10.7,9.4],aim:.3,frame:3.1,width:4.2}),
   challenge('factory','Parcel Junction',3,'Industrial Engineering','Sort each shape into its matching bin.','Move the bins, start the belt, and aim the slide. Each space you move the slide counts as one move.','Shapes that come one after the other are quicker to sort when their bins sit side by side.',{left:'Aim left',right:'Aim right',act:'Move bins',test:'Start belt'},parcelLine,{camera:[1.6,9,12]}),
-  challenge('balance','Balance Bench',3,'Mechanical Engineering','Help the beam sit level by moving its weights.','Slide the orange stack or change how many weights it holds. Test the beam to see which side tips.','A weight tips the beam more when it sits farther from the middle.',{left:'Slide in',right:'Slide out',up:'Add weight',down:'Remove weight',act:'Test balance'},balance,{camera:[1,5.5,13]})
+  challenge('balance','Gear Works',3,'Mechanical Engineering','Pick gears to drive three machines.','Tap a gear to change its size. Run the machine to test your pair.','Big and small gears trade speed for pulling power.',{left:'Gold gear',right:'Blue gear',act:'Run machine'},gearWorks,{camera:[.85,7,13],aim:.77,frame:3.35,width:4.75})
 ];
 const questLevelNames={
   racecar:boilerKartCourses.map(course=>course.name),
@@ -2574,5 +2611,5 @@ const questLevelNames={
   rover:['Practice Bay','Loading Dock','Storage Maze'],
   circuit:['One Wire','Two Wires','Corner Loop'],
   factory:['Practice Belt','Fast Belt','Jam Watch'],
-  balance:['Bench Scale','Load Test','Double Load']
+  balance:['Fan Test','Crate Lift','Hill Climb']
 };

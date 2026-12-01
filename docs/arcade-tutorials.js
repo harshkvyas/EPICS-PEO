@@ -62,8 +62,8 @@ const questTutorials = {
     {text:'Aim the slide at the matching bin.',keys:['left','right'],accept:m=>m.score>0,ready:m=>m.score>0}
   ],
   balance: [
-    {text:'Slide the orange stack or add a weight.',keys:['left','right','up','down'],observe:m=>m.slot*m.weight,accept:(m,k,before)=>m.slot*m.weight!==before},
-    {text:'Test the beam. Does it sit level?',keys:['act']}
+    {text:'Tap a gear to change its size.',keys:['left','right']},
+    {text:'Run the machine. Watch the blue gear.',keys:['act']}
   ]
 };
 
@@ -210,16 +210,9 @@ const questCoaches = {
     lose:()=> 'Steer around the hole. Tilt back earlier to slow down.'
   },
   balance:{
-    goal:level=>level===2?'Balance both blue stacks using one orange stack.':'Make the beam level for all three loads.',
-    react:(m,event)=>{
-      if(event==='point')return 'The beam sits level. A new blue load is coming.';
-      if(event==='feedback'&&m.notice.includes('dips'))return m.notice;
-      if(event==='left'||event==='right')return 'The orange stack is on mark '+m.slot+'.';
-      if(event==='up'||event==='down')return 'The orange stack now has '+m.weight+' '+(m.weight===1?'weight.':'weights.');
-      return '';
-    },
-    win:()=> 'Farther from the middle, a lighter stack can balance a heavier one.',
-    lose:()=> 'Watch which side dips. Move the orange stack one mark.'
+    goal:(level,m)=>m.objective,
+    react:(m,event)=>['left','right','act','feedback'].includes(event)?m.notice:'',
+    win:m=>m.takeaway
   },
   rover:{
     goal:level=>level?'Get both crates onto gold pads in '+[0,14,30][level]+' moves or fewer.':'Push the crate onto the gold pad.',
