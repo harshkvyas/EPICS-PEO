@@ -8,12 +8,19 @@ class QuestWorld {
     this.camera = new THREE.OrthographicCamera();
     this.transform = new THREE.Object3D();
     this.color = new THREE.Color();
+    this.edgeX = new THREE.Vector3();
+    this.edgeY = new THREE.Vector3();
+    this.faceNormal = new THREE.Vector3();
+    this.faceMatrix = new THREE.Matrix4();
+    const triangle = new THREE.BufferGeometry();
+    triangle.setAttribute('position',new THREE.Float32BufferAttribute([0,0,0, 1,0,0, 0,1,0, 0,1,0, 1,0,0, 0,0,0],3));
+    triangle.computeVertexNormals();
     this.batches = {};
     const shapes = {
       box: new THREE.BoxGeometry(), round: new THREE.CylinderGeometry(.5, .5, 1, 16),
       cone: new THREE.ConeGeometry(.5, 1, 8), ball: new THREE.IcosahedronGeometry(.5, 1),
       ring: new THREE.TorusGeometry(.44, .06, 6, 28),
-      paper: this.paperGeometry()
+      paper: this.paperGeometry(), triangle
     };
     try {
       this.renderer = new THREE.WebGLRenderer({canvas, alpha:true, antialias:true, preserveDrawingBuffer:false});
@@ -57,9 +64,10 @@ class QuestWorld {
     geo.computeVertexNormals();return geo;
   }
   tilt(rx,rz){this.board.rotation.set(rx,0,rz);this.board.updateMatrix();}
-  resize() {
+  resize(force=false) {
     const w = Math.max(1,this.canvas.clientWidth), h = Math.max(1,this.canvas.clientHeight);
-    if (this.width === w && this.height === h) return;
+    const changed=this.width!==w||this.height!==h;
+    if (!force&&!changed) return;
     this.width = w; this.height = h;
     const aspect = w/h;
     const half = Math.max(this.game.frame || 4.5, (this.game.width || 6.3)/aspect);
@@ -68,15 +76,27 @@ class QuestWorld {
     this.camera.lookAt(0,this.game.aim ?? .6,0);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
+    if(!changed)return;
     if (this.renderer) this.renderer.setSize(w,h,false);
     else { this.canvas.width=w; this.canvas.height=h; }
   }
-  piece(kind,x,y,z,w,h,d,color,rx=0,ry=0,rz=0) {
+  piece(kind,x,y,z,w,h,d,color,rx=0,ry=0,rz=0,order='XYZ') {
     const mesh=this.batches[kind], tr=this.transform;
-    tr.position.set(x,y,z); tr.scale.set(w,h,d); tr.rotation.set(rx,ry,rz);
+    tr.position.set(x,y,z); tr.scale.set(w,h,d); tr.rotation.set(rx,ry,rz,order);
     tr.updateMatrix();
-    if (this.ctx) { this.projectFaces(mesh.geometry,new THREE.Matrix4().multiplyMatrices(this.board.matrix,tr.matrix),color); return; }
-    mesh.setMatrixAt(mesh.count,tr.matrix);
+    this.submit(mesh,tr.matrix,color);
+  }
+  triangle(a,b,c,color) {
+    const x=this.edgeX.set(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+    const y=this.edgeY.set(c[0]-a[0],c[1]-a[1],c[2]-a[2]);
+    const normal=this.faceNormal.crossVectors(x,y);
+    if(normal.lengthSq()<1e-12)return;
+    this.faceMatrix.makeBasis(x,y,normal.normalize()).setPosition(...a);
+    this.submit(this.batches.triangle,this.faceMatrix,color);
+  }
+  submit(mesh,matrix,color) {
+    if (this.ctx) { this.projectFaces(mesh.geometry,new THREE.Matrix4().multiplyMatrices(this.board.matrix,matrix),color); return; }
+    mesh.setMatrixAt(mesh.count,matrix);
     mesh.setColorAt(mesh.count++,this.color.set(color));
   }
   box(...args) { this.piece('box',...args); }
@@ -92,8 +112,10 @@ class QuestWorld {
     this.box((a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2,width,len,width,color,rot.x,rot.y,rot.z);
   }
   base(w,d,top,side='#53676a',y=0) {
+    this.paintLayer=-1;
     this.box(0,y-.39,0,w,.64,d,side);
     this.box(0,y-.065,0,w+.04,.14,d+.04,top);
+    this.paintLayer=0;
   }
   tree(x,z,s=1) {
     this.drum(x,.3*s,z,.2*s,.65*s,.2*s,'#825e46');
@@ -126,7 +148,7 @@ class QuestWorld {
     if(this.ctx) {
       const c=this.ctx;
       c.clearRect(0,0,this.width,this.height);
-      this.polygons.sort((a,b)=>b.depth-a.depth);
+      this.polygons.sort((a,b)=>a.layer-b.layer||b.depth-a.depth);
       for(const {points,fill} of this.polygons){
         c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();
         c.fillStyle=c.strokeStyle=fill;c.fill();c.lineWidth=.55;c.stroke();
@@ -152,7 +174,7 @@ class QuestWorld {
       const [a,b,c]=ids.map(j=>points[j]);
       if((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])>=0) continue;
       v.fromBufferAttribute(normals,ids[0]).applyNormalMatrix(normalMatrix);
-      this.polygons.push({points:[a,b,c],depth:(a[2]+b[2]+c[2])/3,fill:this.color.set(color).multiplyScalar(.8+Math.max(0,(-v.x+2*v.y+v.z)/2.45)*.45).getStyle()});
+      this.polygons.push({points:[a,b,c],layer:this.paintLayer||0,depth:(a[2]+b[2]+c[2])/3,fill:this.color.set(color).multiplyScalar(.8+Math.max(0,(-v.x+2*v.y+v.z)/2.45)*.45).getStyle()});
     }
   }
   dispose() {

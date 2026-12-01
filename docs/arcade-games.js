@@ -38,31 +38,50 @@ function pitLane(level){
     return {wet,limit};
   }
   m.input=k=>{if(k==='left'||k==='right')m.lane=clip(m.lane+(k==='left'?-1:1),-1,1);};
+  const skidDuration=.84;
+  let brake=false,wheelAngle=0,flagTime=.64,stripeOffset=0,tipped=null;
+  m.settle=dt=>{
+    if(m.skid)m.skid.time=Math.min(skidDuration,m.skid.time+dt);
+    flagTime=Math.min(.64,flagTime+dt);
+  };
   m.step=(dt,keys)=>{
+    m.settle(dt);if(m.skid?.time>=skidDuration)m.skid=null;
     const braking=keys.has('act');
     m.speed=clip(m.speed+dt*(braking?-6:2.8),4,12);
+    brake=braking;
+    if(!m.reducedMotion)wheelAngle=(wheelAngle+m.speed*dt*2.5)%(2*Math.PI);
     m.elapsed+=dt;
     if(m.elapsed>deadline){m.end(false,'Time ran out. Release the brake on straights to build speed.');return;}
-    m.x+=(m.lane*1.8-m.x)*(1-Math.exp(-8*dt));m.dist+=dt*m.speed*4/16;
+    m.x+=(m.lane*1.8-m.x)*(1-Math.exp(-8*dt));
+    const travel=dt*m.speed/4;
+    m.dist+=travel;stripeOffset=(stripeOffset+travel)%1.4;
     if(m.dist<4)return;
     m.dist-=4;
-    const {wet,limit}=turn(m.passed),onLine=near(m.x,lane(m.passed)*1.8,.72);
+    const openLane=lane(m.passed),{wet,limit}=turn(m.passed),onLine=near(m.x,openLane*1.8,.72);
     m.passed++;
     if(onLine&&m.speed<=limit+.015){
       m.minLimit=Math.min(m.minLimit,limit);
+      flagTime=0;
       m.point('Clean gate at '+m.speed.toFixed(1)+' m/s.');
-      if(m.won)m.takeaway='Your most demanding bend limited the kart to '+m.minLimit.toFixed(1)+' m/s because available grip and bend radius set the maximum corner speed.';
+      if(m.won){
+        m.settleFor=.64;
+        m.takeaway='Your most demanding bend limited the kart to '+m.minLimit.toFixed(1)+' m/s because available grip and bend radius set the maximum corner speed.';
+      }
     }else{
       m.bumps++;
+      const cone=[-1,0,1].find(l=>l!==openLane&&near(m.x,l*1.8,.72));
+      const side=Math.sign(m.x-openLane*1.8)||Math.sign(openLane)||1;
+      if(cone!==undefined||m.speed>limit+.015)m.skid={time:0,x:m.x,cone,side};
+      if(cone!==undefined)tipped={gate:m.passed-1,cone,side};
       const why=!onLine?'Missed the open lane. Steer before the cones.':(wet?'Slid on the wet bend. ':'Ran wide. ')+m.speed.toFixed(1)+' m/s exceeded its '+limit.toFixed(1)+' m/s grip limit.';
       m.notice=why+' '+m.bumps+' / 3 strikes.';
-      if(m.bumps===3)m.end(false,m.notice);
+      if(m.bumps===3){if(m.skid)m.settleFor=skidDuration;m.end(false,m.notice);}
     }
   };
   m.read=()=>{
     const {wet,limit}=turn(m.passed);
     const line=['Left','Middle','Right'][lane(m.passed)+1];
-    return ['Kart · '+m.bumps+'/3 strikes',m.speed.toFixed(1)+' m/s'+(level?' · '+Math.max(0,Math.ceil(deadline-m.elapsed))+' s left':''),line+' gate · '+(wet?'wet':'dry'),limit>=12?'Full speed':'≤ '+(Math.floor(limit*10)/10).toFixed(1)+' m/s'];
+    return ['Speed ('+m.bumps+' of 3 misses)',Number(m.speed.toFixed(1))+' m/s'+(level?', '+Math.max(0,Math.ceil(deadline-m.elapsed))+' seconds left':''),line+' gate, '+(wet?'wet':'dry'),limit>=12?'Full speed':(Math.floor(limit*10)/10)+' m/s or less'];
   };
   m.draw=(p,t)=>{
     p.base(9,9,'#97c79d','#8f9c79');p.box(0,.055,0,5.6,.11,9.05,'#505d64');
@@ -70,10 +89,13 @@ function pitLane(level){
       for(let i=0;i<10;i++)p.box(side*2.92,.1,i*.9-4.05,.22,.16,.86,i%2?'#f5e9cb':'#e97f66');
       for(let i=0;i<3;i++)p.tree(side*3.8,-3.3+i*2.8,.64+i*.09);
     }
-    for(const x of [-.9,.9])for(let i=0;i<7;i++)p.box(x,.122,((i*1.4+m.dist)%9)-4.5,.065,.014,.62,'#eee5c9');
-    for(let row=0;row<2;row++){
+    for(const x of [-.9,.9])for(let i=-1;i<7;i++){
+      const z=-4.5+i*1.4+stripeOffset,lo=Math.max(-4.5,z-.31),hi=Math.min(4.5,z+.31);
+      if(hi>lo)p.box(x,.122,(hi+lo)/2,.065,.014,hi-lo,'#eee5c9');
+    }
+    for(let row=m.passed?-1:0;row<2;row++){
       const z=2.7-4*(row+1)+m.dist;
-      if(z< -4.4)continue;
+      if(z< -4.52||z>4.58)continue;
       const bend=turn(m.passed+row);
       if(bend.wet)p.box(0,.122,z,5.41,.018,.96,'#64828b');
       if(bend.limit<12){
@@ -83,6 +105,14 @@ function pitLane(level){
       }
       for(let l=-1;l<=1;l++){
         const x=l*1.8;
+        if(tipped?.gate===m.passed+row&&tipped.cone===l){
+          const u=m.reducedMotion||!m.skid?1:m.skid.time/skidDuration,side=tipped.side;
+          const a=-side*1.52*Math.min(1,u*2),cx=x+side*.42*u,cz=z+.26*u;
+          const base=.18+.17*Math.sin(Math.PI*Math.min(1,u*2))+.18*Math.abs(Math.sin(a));
+          p.box(cx,base,cz,.57,.12,.57,'#fff1ce',0,0,a);
+          const conePart=(h,w,height,color)=>p.cone(cx-h*Math.sin(a),base+h*Math.cos(a),cz,w,height,w,color,0,0,a);
+          conePart(.36,.52,.69,'#ed8050');conePart(.45,.24,.26,'#fff2d4');continue;
+        }
         if(l===lane(m.passed+row)){p.box(x,.13,z,1.28,.03,.18,'#84d9bb');continue;}
         p.box(x,.18,z,.57,.12,.57,'#fff1ce');p.cone(x,.54,z,.52,.69,.52,'#ed8050');p.cone(x,.63,z,.24,.26,.24,'#fff2d4');
       }
@@ -95,100 +125,276 @@ function pitLane(level){
     }
     p.box(0,1.5,-3.82,6.5,.29,.18,'#40545a');
     for(let i=0;i<8;i++)p.box((i-3.5)*.21,1.5,-3.71,.2,.17,.04,i%2?'#45535a':'#fff1d1');
-    p.kart(m.x,.12,2.7);
+    let drift=0;
+    if(m.skid){
+      const {x,side}=m.skid,u=m.reducedMotion?1:m.skid.time/skidDuration;
+      drift=m.reducedMotion?0:side*.32*Math.sin(Math.PI*u);
+      // Curved tire marks stay on the road behind the sliding rear wheels.
+      for(const wheel of [-.43,.43]){
+        const trackX=x+wheel;
+        p.beam([trackX,.134,3.06],[trackX+side*.17*u,.134,3.09+.46*u],.066,'#333a3d');
+        p.beam([trackX+side*.17*u,.134,3.09+.46*u],[trackX+side*.38*u,.134,3.12+.88*u],.066,'#333a3d');
+      }
+    }
+    p.kart(m.x+drift,.12,2.7);
+    for(const side of [-1,1]){
+      p.box(m.x+drift+side*.31,.44,3.32,.23,.12,.06,brake?'#ff4b32':'#802f26');
+      for(const offset of [-.38,.4])
+        p.box(m.x+drift+side*.585,.33,2.7+offset,.044,.29,.05,'#b6c0bd',wheelAngle);
+    }
+    // The track marshal signals each measured clean pass beside the timing lane.
+    const wave=m.reducedMotion?0:Math.sin(Math.PI*flagTime/.64);
+    const pole=.12+.96*wave,cx=3.32,cy=.38,cz=1.35;
+    p.box(cx+.25,.31,cz,.32,.58,.34,'#cc8654');p.ball(cx+.25,.77,cz,.34,.36,.34,'#eed5a1');
+    p.beam([cx+.20,.52,cz],[cx,cy,cz],.095,'#cc8654');
+    p.beam([cx,cy,cz],[cx-.99*Math.sin(pole),cy+.99*Math.cos(pole),cz],.064,'#505758');
+    p.box(cx-.79*Math.sin(pole)-.23*Math.cos(pole),cy+.79*Math.cos(pole)-.23*Math.sin(pole),cz,.5,.32,.06,'#398b72',0,0,pole);
   };
   return m;
 }
 function paperFlight(level){
-  const m=round(6+level,'hoops'), wide=.64,tucked=.37;
-  Object.assign(m,{x:0,y:1.65,dist:0,passed:0,miss:0,halfSpan:wide,narrow:false,charge:[6,4.9,4.55][level],sinkSaved:0});
-  m.objective=['Fly through six hoops with a limited climb battery. Wide wings sink slowly.','Narrow gold hoops need tucked wings. Extend them between hoops to save climb power.','Clear eight changing apertures on one charge. Use a short climb before each high hoop.'][level];
-  m.input=k=>{
-    if(k!=='act')return;
-    m.narrow=!m.narrow;
-    m.notice=m.narrow?'Tucked · quicker steering, faster sink.':'Wide · slower steering, shallower glide.';
-  };
-  const gates=[[0,1.65],[-1.65,2.35],[1.4,1.25],[1.9,2.45],[-.8,1.25],[-1.7,2.05],[.6,2.4],[0,1.4]];
-  const aperture=i=>level===0?1.02:((i%3===1||level===2&&i%3===2)?(level===1?.61:.57):.93);
-  const target=n=>{
-    const [x,y]=gates[(n+level)%gates.length];
-    return [x,level===0?1.65+(y-1.65)*.35:y];
-  };
-  m.step=(dt,k)=>{
-    m.halfSpan+=((m.narrow?tucked:wide)-m.halfSpan)*(1-Math.exp(-9*dt));
-    const extension=clip((m.halfSpan-tucked)/(wide-tucked),0,1);
-    const turnSpeed=4.15-1.45*extension, sinkRate=.67-.51*extension;
-    const bank=-axis(k,'left','right')*(.36-.13*extension);
-    m.bank=bank+((m.bank||0)-bank)*Math.exp(-15*dt);
-    m.x=clip(m.x+axis(k,'left','right')*turnSpeed*dt,-3,3);
-    const climb=k.has('up')&&!k.has('down')?Math.min(m.charge,dt):0;
-    m.charge-=climb;
-    m.y=Math.min(3.05,m.y+2.1*climb-(k.has('down')?1.8:0)*dt-sinkRate*dt);
-    m.sinkSaved+=(.67-sinkRate)*dt;
-    if(m.y<.24){m.end(false,'The glider touched down early. Extend its wings between hoops to lose altitude more slowly.');return;}
-    m.dist+=dt*(2.25+level*.22);
-    if(m.dist>=5){
-      m.dist-=5;const radius=aperture(m.passed),[x,y]=target(m.passed++);
-      const dx=Math.abs(x-m.x),dy=y-m.y;
-      if(Math.hypot(dx+m.halfSpan,dy)<radius){
-        m.point('Both wingtips cleared the hoop!');
-        if(m.won)m.takeaway='Opening your wings reduced sink by '+m.sinkSaved.toFixed(1)+' m over the course compared with flying tucked the whole way.';
-      }else{
-        m.miss++;
-        const tip=Math.hypot(dx,dy)<radius?'A wingtip clipped. Center the glider or tuck the wings.':'Aim for the middle of the next hoop.';
-        m.notice=tip+' '+m.miss+' / 3 misses.';
-        if(m.miss===3)m.end(false,tip+' Three missed hoops ended the test.');
+  const target=[6,9,12][level],m=round(1,'goal');
+  const presets=[[.54,.08,.69,.92],[.78,.08,.88,.92]];
+  const panel=[[1.18,0],[-.50,1.14],[-1.06,1.00],[-.70,0]];
+  const bend=1.12,cosBend=Math.cos(bend),sinBend=Math.sin(bend);
+  const lerp=(a,b,t)=>a+(b-a)*t;
+  // Flattened sheet coordinates map onto each swept wing of the base glider.
+  function onWing(u,v){
+    const across=(u-.5)*2;
+    return [lerp(lerp(1.18,-.70,v),lerp(-.50,-1.06,v),across),across*lerp(1.14,1.00,v)];
+  }
+  function panels(line){
+    const [x0,z0]=onWing(line[0],line[1]),[x1,z1]=onWing(line[2],line[3]);
+    const length=Math.hypot(x1-x0,z1-z0)||1,dx=(x1-x0)/length,dz=(z1-z0)/length;
+    const distance=([x,z])=>(x-x0)*dz-(z-z0)*dx;
+    const inner=[],outer=[],hinge=[];
+    for(let i=0;i<panel.length;i++){
+      const a=panel[i],b=panel[(i+1)%panel.length],da=distance(a),db=distance(b);
+      if(da<=0)inner.push(a);
+      if(da>=0)outer.push(a);
+      if(da===0)hinge.push(a);
+      if(da*db<0){
+        const f=da/(da-db),seam=[lerp(a[0],b[0],f),lerp(a[1],b[1],f)];
+        inner.push(seam);outer.push(seam);hinge.push(seam);
       }
     }
-  };
-  m.read=()=>{
-    const [x,y]=target(m.passed),radius=aperture(m.passed),aim=[];
-    if(Math.abs(x-m.x)>Math.max(.07,(radius-m.halfSpan)*.75))aim.push(x<m.x?'Left':'Right');
-    if(Math.abs(y-m.y)>radius*.45)aim.push(y<m.y?'Lower':'Higher');
-    return ['Wings · '+(m.narrow?'tucked':'wide'),m.charge.toFixed(1)+' s climb left',(radius<wide?'Narrow':'Wide')+' hoop',aim.join(' · ')||'Lined up'];
-  };
-  m.draw=(p,t)=>{
-    p.base(9,8.6,'#9ac9aa','#7ba18c');
-    for(let i=0;i<6;i++){
-      const z=((i*1.46+m.dist)%8.6)-4.3;
-      p.tree((i%2?1:-1)*3.87,z,.55+.07*(i%3));
+    // Rotating the outer panel around the actual crease preserves its length.
+    const lift=vertex=>{
+      const d=distance(vertex);
+      return [vertex[0]+dz*d*(cosBend-1),Math.abs(d)*sinBend,vertex[1]-dx*d*(cosBend-1)];
+    };
+    const area=points=>Math.abs(points.reduce((sum,a,i)=>{
+      const b=points[(i+1)%points.length];return sum+a[0]*b[1]-b[0]*a[1];
+    },0))/2;
+    return {inner,outer,hinge,lift,projected:area(inner)+cosBend*area(outer)};
+  }
+  const dartArea=panels(presets[0]).projected,wideArea=panels(presets[1]).projected;
+  let shape=0,crease=presets[0],shownCrease=crease.slice(),airDrag=.025;
+  let speed=8,angle=25,x=0,y=1,vx=0,vy=0,flying=false,best=0,pitch=angle*Math.PI/180,retrieval=null;
+  const returnTime=.48;
+  m.objective='Fly your paper plane past the '+target+' m flag.';
+  m.notice='Draw a crease, then throw.';
+  m.canFold=()=>!flying&&!m.ended;
+  m.foldName=()=>['Dart','Wide wings','Your fold'][shape];
+  m.foldLines=()=>[crease.slice(),[1-crease[0],crease[1],1-crease[2],crease[3]]];
+  function resetThrow(){
+    if(x>0&&!m.reducedMotion)retrieval={x,y,pitch,time:0};
+    x=0;y=1;
+  }
+  function setCrease(line,preset){
+    shape=preset;crease=line;
+    const exposed=panels(line).projected;
+    airDrag=clip(.025+.027*(exposed-dartArea)/(wideArea-dartArea),.017,.067);
+  }
+  m.drawFold=(x1,y1,x2,y2)=>{
+    if(!m.canFold()||![x1,y1,x2,y2].every(Number.isFinite))return false;
+    x1=clip(x1,0,1);x2=clip(x2,0,1);y1=clip(y1,0,1);y2=clip(y2,0,1);
+    if((x1-.5)*(x2-.5)<0){
+      const crossing=lerp(y1,y2,(.5-x1)/(x2-x1));
+      const leftLength=Math.abs(x1-.5),rightLength=Math.abs(x2-.5);
+      if(leftLength>rightLength+1e-8||(Math.abs(leftLength-rightLength)<=1e-8&&x1>.5)){x2=.5;y2=crossing;}
+      else{x1=.5;y1=crossing;}
     }
-    for(let i=0;i<2;i++){const [x,y]=target(m.passed+i),z=2.6-5*(i+1)+m.dist;if(z< -4.5)continue;
-      // In the shared ring mesh, the inner radius is .38 times the supplied scale.
-      const radius=aperture(m.passed+i),size=radius/.38, post=Math.max(.06,y-size*.5);
-      p.drum(x,post/2,z,.09,post,.09,'#718e81');p.ring(x,y,z,size,size,1,radius<wide?'#e3a638':'#72aa9f');}
-    const {x,y}=m,z=2.6,bank=m.bank||0;
-    p.piece('paper',x,y,z,m.halfSpan/.98,1,.95,'#fff2cf',0,0,bank);
-    const fold=(dx,dy,dz)=>[x+dx*Math.cos(bank)-dy*Math.sin(bank),y+dx*Math.sin(bank)+dy*Math.cos(bank),z+dz];
+    if(Math.hypot(x2-x1,y2-y1)<.12)return false;
+    x1=.5+Math.abs(x1-.5);x2=.5+Math.abs(x2-.5);
+    if(y2<y1||(y2===y1&&x2<x1)){[x1,x2]=[x2,x1];[y1,y2]=[y2,y1];}
+    // Leave a narrow spine and wingtip so an edge gesture still makes a usable fold.
+    const line=[clip(x1,.515,.975),clip(y1,.012,.988),clip(x2,.515,.975),clip(y2,.012,.988)];
+    setCrease(line,2);resetThrow();m.notice='Your fold · '+angle+'° · '+speed+' m/s';return true;
+  };
+  m.input=k=>{
+    if(!m.canFold())return;
+    if(k==='act'){const next=shape===0?1:0;setCrease(presets[next],next);}
+    if(k==='left'||k==='right')angle=clip(angle+(k==='right'?5:-5),10,75);
+    if(k==='up'||k==='down')speed=clip(speed+(k==='up'?1:-1),5,16);
+    resetThrow();
+    m.notice=m.foldName()+' · '+angle+'° · '+speed+' m/s';
+    if(k==='test'){
+      const radians=angle*Math.PI/180;
+      vx=speed*Math.cos(radians);vy=speed*Math.sin(radians);flying=true;
+      m.notice='Watch where it lands.';
+    }
+  };
+  function settlePlane(dt){
+    const f=m.reducedMotion?1:1-Math.exp(-14*dt);
+    for(let i=0;i<4;i++)shownCrease[i]=lerp(shownCrease[i],crease[i],f);
+    const targetPitch=flying?Math.atan2(vy,vx):x===0?angle*Math.PI/180:0;
+    pitch+=(targetPitch-pitch)*f;
+  }
+  m.settle=settlePlane;
+  m.step=dt=>{
+    if(retrieval){
+      retrieval.time=m.reducedMotion?returnTime:Math.min(returnTime,retrieval.time+dt);
+      if(retrieval.time<returnTime){settlePlane(dt);return;}
+      retrieval=null;
+    }
+    settlePlane(dt);
+    if(!flying)return;
+    const drag=airDrag*Math.hypot(vx,vy);
+    const nextY=y+vy*dt;
+    if(nextY<=0){
+      x+=vx*dt*y/(y-nextY);y=0;flying=false;best=Math.max(best,x);
+      const distance=x.toFixed(1)+' m';
+      if(x>=target){
+        m.settleFor=.38;
+        m.takeaway='Your plane flew '+distance+' at '+angle+'° and '+speed+' m/s. Folding more wing area upward reduces drag in this model.';
+        m.point('Past the flag!');
+      }else m.notice=distance+'! Try a new angle or a faster throw.';
+    }else{x+=vx*dt;y=nextY;vx-=drag*vx*dt;vy-=(9.81+drag*vy)*dt;}
+  };
+  m.read=()=>[m.foldName(),angle+'° at '+speed+' m/s','Best throw',best?Number(best.toFixed(1))+' meters':'No throws yet'];
+  m.draw=p=>{
+    const t=retrieval&&!m.reducedMotion?retrieval.time/returnTime:1,back=t*t*(3-2*t);
+    const shownX=retrieval?retrieval.x*(1-back)+x*back:x;
+    const shownY=retrieval?retrieval.y*(1-back)+y*back+.72*Math.sin(t*Math.PI):y;
+    const shownPitch=m.reducedMotion?(flying?Math.atan2(vy,vx):x===0?angle*Math.PI/180:0)
+      :retrieval?retrieval.pitch*(1-back)+pitch*back:pitch;
+    const scale=.40,origin=-3.4,planeX=origin+shownX*scale,follow=Math.max(0,planeX-3.4);
+    p.base(10,4,'#accca4','#77957e');
+    for(let meter=0;meter<=32;meter++){
+      const at=origin+meter*scale-follow;
+      if(at>=-4.8&&at<=4.8)p.box(at,.04,.35,.04,.045,meter%5===0?.66:.26,'#405858');
+    }
+    const flagX=origin+target*scale-follow;
+    if(flagX>=-4.8&&flagX<=4.8)p.flag(flagX,.03,-.54,'#d7751c');
+    const wing=panels(m.reducedMotion?crease:shownCrease);
+    const cos=Math.cos(shownPitch),sin=Math.sin(shownPitch);
+    const center=planeX-follow,height=Math.max(.21+shownY*scale,.04-1.18*sin);
+    const world=([along,rise,z])=>[center+along*cos-rise*sin,height+along*sin+rise*cos,z];
     for(const side of [-1,1]){
-      p.beam(fold(0,.014,-.90),fold(side*m.halfSpan*.12,.16,.42),.031,'#736754');
-      p.beam(fold(side*m.halfSpan*.76,.069,.28),fold(side*m.halfSpan,.069,.59),.052,'#bc8630');
+      const flat=([u,v])=>world([u,0,v*side]);
+      const raised=vertex=>{const [u,h,v]=wing.lift(vertex);return world([u,h,v*side]);};
+      const faces=(polygon,color)=>{
+        for(let i=1;i<polygon.length-1;i++)p.triangle(polygon[0],polygon[i],polygon[i+1],color);
+      };
+      faces(wing.inner.map(flat),side<0?'#cbe1df':'#e4ece0');
+      faces(wing.outer.map(raised),side<0?'#69a6ad':'#91bfc0');
+      if(wing.hinge.length>=2)p.beam(flat(wing.hinge[0]),flat(wing.hinge[1]),.026,'#486972');
+      p.triangle(world([1.18,0,0]),world([-.70,0,side*.036]),world([-.70,-.18,0]),'#70939b');
     }
   };
   return m;
 }
+
 function ferry(level){
   const manifests=[[1,2],[4,1,2],[1,3,4,2]],mass=manifests[level];
   const arms=[-2,-1,1,2],positions=arms.map(arm=>arm*1.3),holds=Array(4).fill(null);
   const twoPorts=level===2,limit=twoPorts?1:0;
-  const m=round(twoPorts?2:1,twoPorts?'trim checks':'trim check');
+  const m=round(twoPorts?2:1,twoPorts?'stops':'stop');
   Object.assign(m,{cursor:0,next:0,lifted:null,run:null,unloaded:false,angle:0});
+  const deckHeight=.72,hullHalf=3.5;
+  let sailing=0;
+  const ease=(value,start,end)=>{
+    const t=clip((value-start)/(end-start),0,1);
+    return t*t*(3-2*t);
+  };
   m.objective=[
-    'Load the 1 t and 2 t crates so neither end tips.',
-    'Balance three crates on four bays. End bays have twice the leverage.',
-    'Stay within 1 t·m at departure and after the gold 1 t crate comes off.'
+    'Balance both crates so the boat stays level.',
+    'Balance three crates. A crate near an end tips the boat more.',
+    'Keep the boat steady even after the gold crate comes off.'
   ][level];
-  const bay=i=>(arms[i]<0?'Stern ':'Bow ')+Math.abs(arms[i])+' m';
+  const bay=i=>['Back end','Back center','Front center','Front end'][i];
+  const weight=id=>mass[id]+(mass[id]===1?' ton':' tons');
   const moment=()=>holds.reduce((sum,id,i)=>sum+(id===null||m.unloaded&&id===0?0:mass[id]*arms[i]),0);
-  const describe=v=>v===0?'Level':Math.abs(v)+' t·m '+(v<0?'stern':'bow');
+  const testTrim=load=>-clip(Math.atan(load*.081),-.38,.38);
+  const describe=v=>v===0?'Level':v<0?'Back dips':'Front dips';
+  const balanceHint=v=>v===0?'Both ends are level.':'The '+(v<0?'back':'front')+' dips.';
   const color=id=>twoPorts&&id===0?'#F3C352':['#846844','#4e818c','#b66744','#668179'][id];
+  // The crane uses the empty quay pad as temporary storage when exchanging two crates.
+  const quay=-1,exchange=-2,quayZ=-1.94;
+  const spots=mass.map(()=>({slot:quay,raised:false})),transfers=[];
+  const crateHeight=id=>.39+mass[id]*.115;
+  const quayX=id=>-2.62+1.51*id;
+  let hook={x:quayX(0),y:2.22,z:quayZ},testHoistSpeed=1;
+  function poseAt(id,{slot,raised}){
+    if(slot<0)return {x:slot===quay?quayX(id):3.56,y:.36,z:quayZ,roll:0};
+    const x=positions[slot],a=m.angle,c=Math.cos(a),s=Math.sin(a);
+    return {x:x*c-.11*s,y:deckHeight+x*s+.11*c+(raised?.83:0),z:0,roll:raised?0:a};
+  }
+  const mix=(a,b,f)=>a+(b-a)*f;
+  function cargoPose(){
+    const job=transfers[0],a=poseAt(job.id,spots[job.id]),b=poseAt(job.id,job.to);
+    const t=(job.age-job.approach)/(job.duration-job.approach),travel=ease(t,.34,.72);
+    if(spots[job.id].slot===job.to.slot){
+      const lift=ease(t,.18,.92);
+      return {x:mix(a.x,b.x,lift),y:mix(a.y,b.y,lift),z:a.z,roll:mix(a.roll,b.roll,lift)};
+    }
+    const high=Math.max(1.85,a.y,b.y),up=ease(t,.15,.34),down=ease(t,.72,.98);
+    return {x:mix(a.x,b.x,travel),z:mix(a.z,b.z,travel),y:mix(mix(a.y,high,up),b.y,down),roll:a.roll*(1-up)+b.roll*down};
+  }
+  function moveCrate(id,slot,raised=false){
+    const to={slot,raised};
+    if(m.reducedMotion){
+      for(const pending of transfers)spots[pending.id]=pending.to;
+      transfers.length=0;spots[id]=to;return;
+    }
+    const last=transfers.at(-1),source=transfers.findLast(job=>job.id===id)?.to||spots[id];
+    const from=last?poseAt(last.id,last.to):hook,pick=poseAt(id,source);
+    const distance=Math.hypot(from.x-pick.x,from.z-pick.z);
+    const approach=distance>.65?.22+Math.min(.26,distance*.04):0;
+    transfers.push({id,to,age:0,duration:approach+(raised?.41:.80),approach,startHook:null});
+  }
+  function advanceHoist(dt){
+    let time=dt*(m.run?testHoistSpeed:clip(transfers.length*.85,1,2.45));
+    while(transfers.length){
+      const job=transfers[0];
+      job.startHook??={...hook};
+      const step=m.reducedMotion?job.duration-job.age:Math.min(time,job.duration-job.age);
+      job.age+=step;time-=step;
+      const pos=cargoPose(),h=crateHeight(job.id);
+      const pickX=pos.x-h*Math.sin(pos.roll),pickY=pos.y+h*Math.cos(pos.roll);
+      if(job.approach>0&&job.age<job.approach){
+        const t=job.age/job.approach,across=ease(t,.21,.76),high=Math.max(2.66,job.startHook.y,pickY);
+        hook={x:mix(job.startHook.x,pickX,across),y:mix(mix(job.startHook.y,high,ease(t,0,.25)),pickY,ease(t,.73,1)),z:mix(job.startHook.z,pos.z,across)};
+      }else{
+        const grip=job.approach?1:ease(job.age/job.duration,0,.15);
+        hook={x:mix(job.startHook.x,pickX,grip),y:mix(job.startHook.y,pickY,grip),z:mix(job.startHook.z,pos.z,grip)};
+      }
+      if(job.age<job.duration)break;
+      spots[job.id]=job.to;transfers.shift();
+      if(time<=0&&!m.reducedMotion)break;
+    }
+    if(!transfers.length){
+      const held=m.lifted===null?null:holds[m.lifted];
+      const next=held!==null?poseAt(held,spots[held]):{x:m.next<mass.length?quayX(m.next):positions[m.cursor],y:2.68,z:m.next<mass.length?quayZ:0};
+      const f=m.reducedMotion?1:1-Math.exp(-7*dt);
+      const across=held!==null||m.reducedMotion?f:f*ease(hook.y,1.92,2.53);
+      hook={x:mix(hook.x,next.x,across),y:mix(hook.y,next.y+(held!==null?crateHeight(held):0),f),z:mix(hook.z,next.z,across)};
+    }
+  }
   m.manifest=()=>holds.map((id,i)=>({
     bay:bay(i),
-    cargo:id===null||m.unloaded&&id===0?'Empty':mass[id]+' t'+(twoPorts&&id===0?' · gold':''),
+    cargo:id===null||m.unloaded&&id===0?'Empty':(twoPorts&&id===0?'Gold, ':'')+weight(id),
     lifted:m.lifted===i
   }));
+  m.launchState=()=>{
+    if(m.run||m.ended)return {ready:false,label:m.phaseLabel||'Trip complete'};
+    if(m.lifted!==null)return {ready:false,label:'Choose a spot for this crate'};
+    if(m.next<mass.length)return {ready:false,label:'Place the '+mass[m.next]+'-ton crate'};
+    return {ready:true,label:m.phaseLabel?'Ready to try again':'Ready to sail'};
+  };
   m.selectHold=(x,z)=>{
-    if(Math.abs(z)>1.5||Math.abs(x)>3.42||Math.abs(x)<.25)return false;
+    if(m.run||m.ended||Math.abs(z)>1.5||Math.abs(x)>3.42||Math.abs(x)<.25)return false;
     m.cursor=positions.reduce((best,pos,i)=>Math.abs(x-pos)<Math.abs(x-positions[best])?i:best,0);
     return true;
   };
@@ -196,44 +402,74 @@ function ferry(level){
     if(m.run||m.ended)return;
     if(k==='left'||k==='right'){m.cursor=clip(m.cursor+(k==='left'?-1:1),0,3);return;}
     if(k==='test'){
-      if(m.next<mass.length){m.notice='Load the remaining '+(mass.length-m.next)+' crate'+(mass.length-m.next===1?'':'s')+' first.';return;}
-      if(m.lifted!==null){m.notice='Choose a bay for the lifted crate first.';return;}
-      m.score=0;m.run={time:0};m.notice='Checking the departure waterline.';return;
+      if(m.next<mass.length){m.notice='Load the other crates before you sail.';return;}
+      if(m.lifted!==null){m.notice='Set the crate down before you sail.';return;}
+      testHoistSpeed=clip(transfers.reduce((sum,job)=>sum+job.duration-job.age,0)/.55,1,3.5);
+      m.score=0;m.run={phase:'check',time:0};m.phaseLabel='Sailing';m.notice='Watch the front and back of the boat.';return;
     }
     if(k!=='act')return;
     const bayIndex=m.cursor,id=holds[bayIndex];
+    m.phaseLabel='';
     if(m.lifted!==null){
-      const from=m.lifted;[holds[from],holds[bayIndex]]=[holds[bayIndex],holds[from]];
-      m.lifted=null;m.notice=from===bayIndex?'Crate set back down.':'Cargo shifted. '+describe(moment())+'.';
+      const from=m.lifted,moving=holds[from];
+      if(id!==null&&from!==bayIndex){moveCrate(moving,exchange);moveCrate(id,from);}
+      moveCrate(moving,bayIndex);
+      [holds[from],holds[bayIndex]]=[holds[bayIndex],holds[from]];
+      m.lifted=null;m.notice=from===bayIndex?'The crate is back in its spot.':balanceHint(moment());
     }else if(id!==null){
-      m.lifted=bayIndex;m.notice=mass[id]+' t crate lifted. Choose a bay to move or swap.';
+      m.lifted=bayIndex;moveCrate(id,bayIndex,true);m.notice='Tap another spot to move this crate.';
     }else if(m.next<mass.length){
-      holds[bayIndex]=m.next++;m.notice=m.next===mass.length?'All cargo aboard. Test the waterline.':'Crate aboard. '+describe(moment())+'.';
-    }else m.notice='Choose a loaded bay first to lift its crate.';
+      moveCrate(m.next,bayIndex);holds[bayIndex]=m.next++;m.notice=m.next===mass.length?'All crates are aboard. Tap Sail.':balanceHint(moment());
+    }else m.notice='Tap a crate to pick it up.';
   };
   m.step=dt=>{
-    const v=moment(),angle=-clip(v*.031,-.23,.23);
-    m.angle+=(angle-m.angle)*(1-Math.exp(-5*dt));
-    if(!m.run)return;
-    m.run.time+=dt;if(m.run.time<1)return;
+    advanceHoist(dt);
+    const v=moment(),run=m.run,job=transfers[0];
+    const supported=spots.reduce((sum,spot,id)=>{
+      if(spot.slot<0||spot.raised||(job?.id===id&&job.age>job.approach+(job.duration-job.approach)*.18))return sum;
+      return sum+mass[id]*arms[spot.slot];
+    },0);
+    const dockAngle=-clip(supported*.031,-.23,.23);
+    const restoring=run&&(run.phase==='sinking'&&run.time>=2.08||run.phase==='listing'&&run.time>=.22);
+    const angle=run&&!restoring?testTrim(supported):dockAngle;
+    m.angle=m.reducedMotion?angle:m.angle+(angle-m.angle)*(1-Math.exp(-5*dt));
+    if(!run)return;
+    run.time+=dt;
+    if(run.phase!=='check'){
+      if(run.phase==='sinking'&&run.time>=2.08)m.phaseLabel='Returning to dock';
+      if(!m.reducedMotion&&run.time<(run.phase==='sinking'?2.80:.72))return;
+      if(m.unloaded)moveCrate(0,holds.indexOf(0));
+      m.unloaded=false;m.score=0;m.run=null;m.phaseLabel='Back at the dock';
+      m.notice=run.heavy>0?'The front dipped. Move a crate toward the back.':'The back dipped. Move a crate toward the front.';
+      return;
+    }
+    if(transfers.length||run.time<(m.reducedMotion?.32:1))return;
     const after=m.unloaded;
     if(Math.abs(v)>limit){
-      m.run=null;m.unloaded=false;m.score=0;
-      m.notice=(after?'After unloading':'At departure')+', '+describe(v)+'. Move weight toward the '+(v<0?'bow':'stern')+' and test again.';
+      // A small trim error leaves the model afloat. The breakaway joint only
+      // releases when the low end of the deck reaches the test tank's water.
+      const flooded=hullHalf*Math.abs(Math.sin(testTrim(v)))>=deckHeight;
+      const end=v<0?'back':'front';
+      run.phase=flooded?'sinking':'listing';run.time=0;run.heavy=Math.sign(v);
+      m.phaseLabel=flooded?'Sinking':'Tipping';
+      m.notice=flooded?'The '+end+' dipped underwater. The boat is sinking.':'The '+end+' dipped.';
       return;
     }
     if(twoPorts&&!after){
-      m.departure=v;m.point('Departure trim passed. Unloading the gold crate.');m.unloaded=true;m.run.time=0;return;
+      m.point('The boat is steady. Watch the gold crate come off.');m.unloaded=true;m.run.time=0;
+      testHoistSpeed=1;moveCrate(0,exchange);return;
     }
-    m.run=null;
-    if(twoPorts)m.takeaway='Your gold crate sat '+Math.abs(arms[holds.indexOf(0)])+' m from the middle. Lifting its 1 t load changed the turning moment from '+Math.abs(m.departure)+' t·m toward the '+(m.departure<0?'stern':'bow')+' to '+Math.abs(v)+' t·m.';
-    else if(level===0)m.takeaway='Your 1 t crate at 2 m balanced 2 t at 1 m. The lighter crate needed twice the distance from the middle.';
-    else m.takeaway='Your 4 t crate balanced 3 t of cargo on the other end because both loads produced the same 4 t·m turning moment.';
-    m.point(twoPorts?'Both waterlines passed.':'The waterline stayed level.');
+    m.run=null;m.phaseLabel='';m.settleFor=.85;
+    if(twoPorts)m.takeaway='Keeping the gold crate near the center helped the boat stay steady.';
+    else if(level===0)m.takeaway='The lighter crate balanced the heavier one from twice as far away.';
+    else m.takeaway='A crate near an end tips the boat more than one near the center.';
+    m.point(twoPorts?'The boat stayed steady at both stops.':'The boat stayed level.');
   };
+  m.settle=dt=>{sailing=Math.min(.85,sailing+dt);};
   m.read=()=>{
-    const at=holds[m.cursor],cargo=m.next<mass.length?mass.slice(m.next).map(w=>w+' t').join(' → '):at===null||m.unloaded&&at===0?'Empty':mass[at]+' t'+(twoPorts&&at===0?' · gold':'');
-    return [m.next<mass.length?'Crane queue':bay(m.cursor)+' bay',cargo,m.next<mass.length?bay(m.cursor)+' · trim':m.unloaded?'After unloading':'Departure trim',describe(moment())];
+    const at=holds[m.cursor],next=m.next<mass.length;
+    const cargo=next?weight(m.next):at===null||m.unloaded&&at===0?'Empty':(twoPorts&&at===0?'Gold, ':'')+weight(at);
+    return [next?'Next crate':bay(m.cursor),cargo,'Boat balance',describe(moment())];
   };
   m.draw=(p,t)=>{
     p.base(9.7,5.7,'#70ACB2','#557D8A');waves(p,t);
@@ -244,40 +480,85 @@ function ferry(level){
       p.box(x,1.76,-2.37,.21,2.85,.21,'#bb9557');
     }
     p.box(0,3.04,-2.37,8.1,.27,.29,'#c8aa70');
-    const craneX=positions[m.unloaded?holds.indexOf(0):m.cursor];
-    const lift=m.unloaded?Math.min(1,m.run?.time??1):0;
-    const hookZ=m.unloaded?-.03-2.02*clip((lift-.3)/.4,0,1):-.22;
-    const cargoY=.84+.97*clip(lift/.3,0,1)-1.45*clip((lift-.7)/.3,0,1);
-    const hookY=m.unloaded?cargoY+.49:2.37;
-    p.box(craneX,3.16,-2.37,.65,.24,.5,'#45595b');
-    p.box(craneX,3.12,-1.24,.16,.16,2.35,'#7d745f');
-    p.beam([craneX,3.06,hookZ],[craneX,hookY,hookZ],.03,'#424c4d');
-    if(m.unloaded)p.crate(craneX,cargoY,hookZ,.48,color(0));
-    const sin=Math.sin(m.angle),cos=Math.cos(m.angle);
-    const part=(x,y,z,w,h,d,c)=>p.box(x*cos-y*sin,.72+x*sin+y*cos,z,w,h,d,c,0,0,m.angle);
-    part(-.14,-.37,0,7.08,.68,2.17,'#714f42');part(-.14,-.08,0,7.18,.2,2.25,'#e5d1a8');
+    const {x:hx,y:hy,z:hz}=hook;
+    p.box(hx,3.16,-2.37,.65,.24,.5,'#45595b');
+    p.box(hx,3.12,-1.14,.16,.16,2.62,'#7d745f');
+    p.box(hx,3.06,hz,.33,.13,.29,'#52676a');
+    for(const dx of [-.18,.18])p.beam([hx+dx,3.02,hz],[hx+dx,hy+.07,hz],.037,'#424c4d');
+    p.box(hx,hy+.055,hz,.65,.095,.23,'#b69749');
+    p.box(3.56,.35,quayZ,1.15,.035,1.30,'#c8ab74');
+    if(m.next<mass.length)p.box(quayX(m.next),.355,quayZ,1.17,.035,1.31,'#efc45c');
+    const sinking=!m.reducedMotion&&m.run?.phase==='sinking',time=sinking?m.run.time:0;
+    const split=ease(time,.12,.99)*(1-ease(time,2.06,2.31)),voyage=m.reducedMotion?0:ease(sailing,0,.85);
+    // Each half rotates about its own center, carrying its deck fittings and crates.
+    const part=(x,y,z,w,h,d,c,side=x<0?-1:1)=>{
+      const pivot=side*hullHalf/2,heavy=sinking&&side===m.run.heavy;
+      const submerge=ease(time,heavy?.2:.55,heavy?1.82:2.12)*(1-ease(time,2.23,2.80));
+      const pitch=m.angle+side*(heavy?.64:.45)*split,cos=Math.cos(pitch),sin=Math.sin(pitch);
+      const px=pivot*Math.cos(m.angle)+(x-pivot)*cos-y*sin+side*.52*split+.52*voyage;
+      const py=deckHeight+pivot*Math.sin(m.angle)+(x-pivot)*sin+y*cos-2.9*submerge;
+      if(sinking&&py+(Math.abs(sin)*w+Math.abs(cos)*h)/2<.01)return;
+      p.box(px,py,z+voyage*.64,w,h,d,c,0,0,pitch);
+    };
+    const plank=(x,y,z,w,h,d,c)=>{
+      const lo=x-w/2,hi=x+w/2;
+      part(lo/2,y,z,-lo,h,d,c);part(hi/2,y,z,hi,h,d,c);
+    };
+    plank(-.14,-.37,0,7.08,.68,2.17,'#714f42');plank(-.14,-.08,0,7.18,.2,2.25,'#e5d1a8');
     part(3.58,-.33,0,.46,.5,1.76,'#714f42');part(3.91,-.3,0,.21,.39,1.27,'#714f42');
     part(3.57,-.06,0,.44,.1,1.8,'#e5d1a8');part(3.91,-.07,0,.22,.11,1.3,'#e5d1a8');
-    part(-.14,-.41,1.094,7.04,.075,.025,'#eed9ab');
+    plank(-.14,-.41,1.094,7.04,.075,.025,'#eed9ab');
     // The two tide gauges stay fixed while the painted stripe on the hull tilts.
     for(const x of [-3.8,4.27]){
       p.box(x,.47,1.17,.095,.94,.095,'#454e50');
       for(let i=0;i<5;i++)p.box(x,.11+i*.16,1.23,i===2?.25:.16,.035,.055,i===2?'#ffd166':'#e3e0d4');
     }
     part(0,-.22,1.10,.09,.40,.035,'#f6cd70');
-    for(const z of [-1.04,1.04])part(-.14,.02,z,7.1,.075,.09,'#5c665f');
+    for(const z of [-1.04,1.04])plank(-.14,.02,z,7.1,.075,.09,'#5c665f');
     for(let i=0;i<4;i++){
-      const x=positions[i],id=holds[i],selected=i===m.cursor;
+      const x=positions[i],selected=i===m.cursor;
       part(x,.035,0,1.26,.055,1.51,selected?'#f4c65b':'#9f9a82');
       part(x,.075,0,1.09,.035,1.33,'#5b6a65');
       for(let j=0;j<Math.abs(arms[i]);j++)part(x+(j-(Math.abs(arms[i])-1)/2)*.29,.09,.84,.17,.03,.16,'#453f36');
-      if(id===null||m.unloaded&&id===0)continue;
-      const lift=m.lifted===i?.68:0,h=.39+mass[id]*.115;
-      part(x,.11+lift+h/2,0,.99,h,1.12,color(id));
-      for(const s of [-1,1])part(x+s*.35,.11+lift+h/2,0,.055,h+.014,1.14,'#e2d0ab');
-      for(let j=0;j<mass[id];j++)part(x+(j-(mass[id]-1)/2)*.15,.12+lift+h,0,.085,.021,.22,'#fff0ce');
     }
-    if(m.next<mass.length&&m.lifted===null)p.crate(positions[m.cursor],2.02,-.22,.43,color(m.next));
+    const active=transfers[0];
+    for(const [id,spot] of spots.entries()){
+      const attached=spot.slot>=0&&!spot.raised&&active?.id!==id;
+      const pos=active?.id===id?cargoPose():poseAt(id,spot);
+      const h=crateHeight(id),s=Math.sin(pos.roll),c=Math.cos(pos.roll);
+      const piece=(dx,dy,dz,w,height,d,col)=>{
+        if(attached)part(positions[spot.slot]+dx,.11+dy,dz,w,height,d,col,Math.sign(positions[spot.slot]));
+        else p.box(pos.x+dx*c-dy*s,pos.y+dx*s+dy*c,pos.z+dz,w,height,d,col,0,0,pos.roll);
+      };
+      piece(0,h/2,0,.99,h,1.12,color(id));
+      for(const side of [-1,1])piece(side*.35,h/2,0,.055,h+.014,1.14,'#e2d0ab');
+      for(let j=0;j<mass[id];j++)piece((j-(mass[id]-1)/2)*.15,h+.01,0,.085,.021,.22,'#fff0ce');
+    }
+    if(sinking){
+      if(split>.03){
+        for(const side of [-1,1])for(let j=0;j<3;j++){
+          const length=(j===1?.38:.21)*split;
+          part(-side*length/2,-.17,(j-1)*.62+side*.10,length,.16,.16,'#ba9060',side);
+        }
+      }
+      // Ripples mark each end entering the water. Air escapes at the open seam.
+      for(const [x,start] of [[m.run.heavy*2.4,0],[0,.38],[-m.run.heavy*1.75,.85]]){
+        const f=(time-start)/1.75;
+        if(f<=0||f>=1)continue;
+        const size=.32+f*2;
+        p.ring(x,.045,0,size,size,.14*(1-f),'#c5e4dc',-Math.PI/2);
+      }
+      for(let i=0;i<10;i++){
+        const f=(time-.42-i*.12)/.66;
+        if(f<=0||f>=1)continue;
+        const a=i*2.4,r=.18+.72*f,s=.12*(1-f)+.035;
+        p.ball(Math.cos(a)*r,.055+.48*4*f*(1-f),Math.sin(a)*r,s,s,s,'#d9f0e7');
+      }
+    }
+    if(voyage>0){
+      const x=-3.68+.52*voyage,z=.64*voyage;
+      for(const side of [-1,1])p.beam([x,.045,z+side*.54],[x-.86*voyage,.045,z+side*(.54+.4*voyage)],.05,'#c5e4dc');
+    }
   };
   return m;
 }
@@ -287,11 +568,22 @@ function moonLander(level){
   const pad=1.65+level*.28,tolerance=.85-level*.08,sideLimit=[.85,.65,.45][level];
   m.objective=['Touch down inside the pad below 1 m/s descent and 0.85 m/s drift.','Brake your sideways drift below 0.65 m/s before landing. Both jets draw fuel.','Counter the initial drift and land below 0.45 m/s sideways on a smaller fuel reserve.'][level];
   const aligned=()=>near(m.x,pad,tolerance);
+  let mainPlume=0,sidePlume=0,burnTime=0;
+  m.settle=dt=>{
+    if(!m.contact)return;
+    m.contact.time=Math.min(m.settleFor,m.contact.time+dt);
+    const fade=m.reducedMotion?0:Math.exp(-16*dt);
+    mainPlume*=fade;sidePlume*=fade;burnTime+=dt;
+  };
   m.step=(dt,k)=>{
     const requestMain=k.has('act'),steer=axis(k,'left','right');
     const burn=(Number(requestMain)+Math.abs(steer)*.25)*dt;
     const power=burn>0?Math.min(1,m.fuel/burn):0;
     m.firing=requestMain&&power>0;m.side=steer*power;
+    const respond=m.reducedMotion?1:1-Math.exp(-12*dt);
+    mainPlume+=((m.firing?power:0)-mainPlume)*respond;
+    sidePlume+=(m.side-sidePlume)*respond;
+    if(mainPlume>.035||Math.abs(sidePlume)>.035)burnTime+=dt;
     m.fuel=Math.max(0,m.fuel-burn*power);
     // Lateral velocity persists in a vacuum until an opposing jet fires.
     m.vx+=m.side*dt*2.5;m.x+=m.vx*dt;
@@ -299,6 +591,9 @@ function moonLander(level){
     if(Math.abs(m.x)>4.75||m.y>5.35){m.end(false,'Left the landing area. Pulse the jets and brake before reaching the pad.');return;}
     if(m.y<=0){
       m.y=0;m.firing=false;m.side=0;
+      const hard=Math.abs(m.vy)>=1,skidding=Math.abs(m.vx)>=sideLimit;
+      m.contact={hard,skidding,time:0};
+      m.settleFor=hard||skidding ? .86 : .42;
       if(!aligned())m.end(false,'Missed the pad. Fire the opposite side jet before your shadow reaches its center.');
       else if(Math.abs(m.vy)>=1)m.end(false,'Hard landing at '+Math.abs(m.vy).toFixed(2)+' m/s. Start braking higher to fall below 1 m/s.');
       else if(Math.abs(m.vx)>=sideLimit)m.end(false,'Sideways skid at '+Math.abs(m.vx).toFixed(2)+' m/s. Counter-steer to brake before touchdown.');
@@ -308,19 +603,51 @@ function moonLander(level){
       }
     }
   };
-  m.read=()=>['Fuel · '+m.fuel.toFixed(1)+' s',m.vy>0?'Rising '+m.vy.toFixed(2)+' m/s':'Falling '+Math.abs(m.vy).toFixed(2)+' m/s','Sideways drift',Math.abs(m.vx).toFixed(2)+' m/s '+(Math.abs(m.vx)<.02?'':m.vx<0?'←':'→')];
+  m.read=()=>{
+    const drop=m.vy>.02?'Going up':m.vy<=-1?'Falling fast':m.vy<-.02?'Falling gently':'Holding steady';
+    const side=Math.abs(m.vx)<.02?'Still':(Math.abs(m.vx)>=sideLimit?'Fast':'Slow')+' '+(m.vx<0?'left':'right');
+    return [Number(m.fuel.toFixed(1))+' seconds of fuel',drop,'Sideways motion',side];
+  };
   m.draw=(p,t)=>{
     p.base(10,5,'#aba9bc','#7d7b92');
     for(let i=0;i<7;i++){const x=i*1.41-4.2,z=i%2?-1.75:1.65;p.drum(x,.04,z,.85,.08,.69,'#9291a6');p.ball(x+.38,.13,z-.22,.31,.27,.34,'#c1bdca');}
     p.drum(pad,.06,0,2.35-level*.14,.12,1.85,'#56667b');p.ring(pad,.135,0,tolerance*2.3,tolerance*2.3,.55,palette.gold,-Math.PI/2);
-    p.drum(m.x,.15,0,.56,.025,.39,aligned()?'#48645a':'#767486');
+    const hit=m.contact,u=hit?(m.reducedMotion?1:hit.time/m.settleFor):0;
+    const slide=hit?.skidding?clip(m.vx*.48,-1.03,1.03)*(1-(1-u)**2):0;
+    const x=m.x+slide,y=m.y;
+    p.drum(x,.15,0,.56,.025,.39,aligned()?'#48645a':'#767486');
     p.flag(3.65,0,-1.6,'#e7bc71');
     for(let i=0;i<3;i++)p.ball(-3.85+i*.49,.15,-1.65,.85-i*.1,.65-i*.12,.64,'#aba8ba');
-    const {x,y}=m;p.ball(x,y+.67,0,.98,.85,.87,'#ebe3cd');p.box(x,y+.74,.36,.44,.27,.09,'#48849b');
-    for(const s of [-1,1]){p.beam([x+s*.28,y+.54,0],[x+s*.57,y+.13,.12],.092,'#716a72');p.box(x+s*.56,y+.12,.12,.32,.08,.38,palette.gold);}
-    p.drum(x,y+.34,0,.35,.22,.35,'#475266');
-    if(m.firing)p.cone(x,y+.04,0,.34,.48,.34,'#ffb64d',0,0,Math.PI);
-    if(m.side)p.cone(x-Math.sign(m.side)*.61,y+.57,0,.23,.39,.23,'#f7bc59',0,0,Math.sign(m.side)*Math.PI/2);
+    const compression=hit?.hard ? .24*Math.min(u*4,1) : .09*Math.sin(u*Math.PI);
+    const tilt=hit?.skidding?-Math.sign(m.vx)*.33*Math.sin(u*Math.PI*.75):0;
+    const bodyX=x-.45*Math.sin(tilt),bodyY=y+.67-compression;
+    p.ball(bodyX,bodyY,0,.98,.85,.87,'#ebe3cd',0,0,tilt);
+    p.box(bodyX-.07*Math.sin(tilt),bodyY+.07*Math.cos(tilt),.36,.44,.27,.09,'#48849b',0,0,tilt);
+    for(const s of [-1,1]){
+      const foot=x+s*(.57+compression*.85),shoulder=[bodyX+s*.28,bodyY-.13+s*.28*Math.sin(tilt),0];
+      const knee=[x+s*(.42+compression*1.45),y+.29,.075];
+      p.beam(shoulder,knee,.092,'#716a72');p.beam(knee,[foot,y+.13,.12],.092,'#716a72');
+      p.box(foot,y+.12,.12,.32,.08,.38,palette.gold);
+      if(Math.abs(slide)>.015)p.beam([foot-slide,.136,.12],[foot,.136,.12],.073,'#5b5962');
+    }
+    p.drum(bodyX+.33*Math.sin(tilt),bodyY-.33*Math.cos(tilt),0,.35,.22,.35,'#475266',0,0,tilt);
+    if(mainPlume>.035){
+      const len=Math.min(y+.15,.91*mainPlume);
+      p.cone(x,y+.24-len/2,0,.38,len,.38,'#ed9e4c',0,0,Math.PI);
+      p.cone(x,y+.24-len*.24,.03,.24,len*.48,.24,'#ffdd8c',0,0,Math.PI);
+      // Near the surface the exhaust sends grains outward on ballistic arcs.
+      if(y<1.05&&!m.reducedMotion){
+        for(const side of [-1,1])for(let i=0;i<4;i++){
+          const f=(burnTime*1.65+i/4)%1,range=(1.05-y)*mainPlume;
+          const size=Math.min(1,8*f,8*(1-f))*Math.min(1,range*2);
+          if(size>0)p.ball(x+side*(.25+f*1.22)*range,.15+range*.78*f*(1-f),(i-1.5)*.19,.12*size,.085*size,.12*size,'#cbc5b6');
+        }
+      }
+    }
+    if(Math.abs(sidePlume)>.035){
+      const side=Math.sign(sidePlume),len=.63*Math.abs(sidePlume);
+      p.cone(x-side*(.47+len/2),y+.57,0,.23,len,.23,'#f7bc59',0,0,side*Math.PI/2);
+    }
   };return m;
 }
 function tower(level){
@@ -329,12 +656,13 @@ function tower(level){
   const tests=[[[1]],[[1,1]],[[1,1],[0,-1]],[[0,0,1],[0,0,-1]]][level];
   const deliverySite=level===3,floors=tests[0].length,limit=[1,3,5,6][level],cost=[0,1,1,2];
   const cables=Array(floors*2).fill(0);
+  const paidOut=cables.map(()=>[0,0]);
   const m=round(tests.length,'load tests');
   Object.assign(m,{floors,cursor:0,testsRun:0,run:null,slip:null});
   if(deliverySite){
     m.objective='Keep the striped loading bay open and brace the frame for a push from either side.';
     m.view={camera:[1.7,4.65,13],aim:3.25,frame:4.75,width:5.25};
-    m.cursor=1;m.notice='Six cables. One X-brace kit. Where will the kit do the most work?';
+    m.cursor=1;m.notice='You have six cables and one X.';
   }
   const used=()=>cables.reduce((sum,c)=>sum+cost[c],0);
   const supports=(brace,load)=>brace===3||brace===(load>0?1:2);
@@ -360,44 +688,62 @@ function tower(level){
     if(k==='right'||k==='left'){m.cursor=2*floor+clip(bay+(k==='right'?1:-1),0,1);return;}
     if(k==='act'){
       if(deliverySite&&m.cursor===0){
-        m.notice='The striped bay is for deliveries. Choose another bay.';return;
+        m.notice='Leave the striped space open for deliveries. Try another.';return;
       }
       const current=cables[m.cursor],remaining=limit-used()+cost[current];
-      if(!remaining){m.notice='All cables are fitted. Tap a fitted bay to change or remove its brace.';return;}
+      if(!remaining){m.notice='All cables are in use. Tap one to change it.';return;}
       let next=(current+1)%4;
       const kitInUse=deliverySite&&current!==3&&cables.includes(3);
       while(cost[next]>remaining||(next===3&&kitInUse))next=(next+1)%4;
       cables[m.cursor]=next;m.slip=null;m.score=0;
-      m.notice=kitInUse&&current===2?'Brace removed. The X-brace kit is fitted in another bay.':
-        ['Brace removed.','Cable rises right.','Cable rises left.','Cross-braced for both directions.'][next];
+      m.notice=kitInUse&&current===2?'Cable removed. Your X is in another space.':
+        ['Cable removed. Try it in another space.','This cable leans right to hold a rightward push.','This cable leans left to hold a leftward push.','This X holds a push from either side.'][next];
     }
     if(k==='test'){
       m.score=0;m.slip=null;m.testsRun++;m.run={stage:0,time:0,weak:weakness(tests[0])};
-      m.notice='Testing the rightward pull.';
+      m.notice='Watch the frame as the arrows push right.';
     }
   };
-  m.step=dt=>{
+  m.step=m.settle=dt=>{
+    for(let i=0;i<cables.length;i++)for(let j=0;j<2;j++){
+      const length=Number(cables[i]===j+1||cables[i]===3);
+      const change=(m.run?5:2.7)*dt;
+      paidOut[i][j]=m.reducedMotion?length:paidOut[i][j]+clip(length-paidOut[i][j],-change,change);
+    }
+    for(let f=1;f<=floors;f++){
+      const goal=targetDrift(f),delta=deflection[f]-goal,rate=velocity[f]+13*delta,decay=Math.exp(-13*dt);
+      deflection[f]=m.reducedMotion?goal:goal+(delta+rate*dt)*decay;
+      velocity[f]=m.reducedMotion?0:(velocity[f]-13*rate*dt)*decay;
+    }
     if(!m.run)return;
     const run=m.run;
     run.time+=dt;
     if(run.time<1.15)return;
     if(run.weak){
-      m.slip=run.weak;m.run=null;m.cursor=m.slip.floor*2+(deliverySite&&m.slip.floor===0?1:0);
-      const {floor,load,available}=m.slip,n=Math.abs(load),side=load>0?'right':'left';
-      m.notice='Floor '+(floor+1)+' swayed. It needs '+n+' cable'+(n===1?'':'s')+' rising '+side+'. You have '+available+'.';
+      m.slip={...run.weak,stage:run.stage};m.run=null;m.cursor=m.slip.floor*2+(deliverySite&&m.slip.floor===0?1:0);
+      const {floor,load}=m.slip,n=Math.abs(load),side=load>0?'right':'left';
+      m.notice='Floor '+(floor+1)+' leaned. It needs '+n+' cable'+(n===1?'':'s')+' leaning '+side+'.';
       return;
     }
     m.score++;
-    if(m.score===tests.length){m.run=null;m.end(true,deliverySite?'The frame held both pushes, and the delivery bay stayed open!':'The frame held through every load test!');return;}
-    m.run={stage:m.score,time:0,weak:weakness(tests[m.score])};m.notice='Now testing the leftward roof pull.';
+    if(m.score===tests.length){m.run=null;m.settleFor=.45;m.end(true,deliverySite?'The frame held both pushes, and the delivery bay stayed open!':'The frame held through every load test!');return;}
+    m.run={stage:m.score,time:0,weak:weakness(tests[m.score])};m.notice='The push changed sides. Watch the roof.';
   };
-  m.read=()=>deliverySite?['Cables used',used()+' / '+limit,'X-brace kit',cables.includes(3)?'Fitted':'Available']:
-    ['Cables used',used()+' / '+limit,'Test pulls',['Roof right','Each floor right','Each floor right, then roof left'][level]];
+  m.read=()=>deliverySite?['Cables used',used()+' / '+limit,'Your X',cables.includes(3)?'In place':'Ready']:
+    ['Cables used',used()+' / '+limit,'Push direction',['Roof right','Both floors right','Both right, then roof left'][level]];
   const foot=.30,height=1.70,zFront=.45,zRear=-.92;
-  const pressure=()=>m.run?Math.min(1,m.run.time/.65):1;
-  function drift(floor){
+  const pressure=()=>m.run&&!m.reducedMotion?1-Math.exp(-6*m.run.time)*Math.cos(8*m.run.time):1;
+  const activeLoads=()=>m.run?tests[m.run.stage]:m.slip?tests[m.slip.stage]:null;
+  const deflection=Array(floors+1).fill(0),velocity=deflection.slice();
+  const drift=floor=>m.reducedMotion?targetDrift(floor):deflection[floor];
+  function targetDrift(floor){
+    const loads=activeLoads();if(!loads||!floor)return 0;
     const weak=m.run?.weak||m.slip;
-    return weak?Math.sign(weak.load)*Math.max(0,floor-weak.floor)*.50*pressure():0;
+    // An under-braced story racks. The stories it carries move together above it.
+    const rack=weak&&floor>weak.floor?Math.sign(weak.load)*.52:0;
+    let elastic=0;
+    for(let f=0;f<floor;f++)elastic+=loads.slice(f).reduce((sum,n)=>sum+n,0)*.022;
+    return elastic+rack;
   }
   m.selectBay=(x,y)=>{
     const rise=(y-foot)/height,floor=Math.floor(rise);
@@ -434,18 +780,24 @@ function tower(level){
           for(const [a,b] of [[left,right],[right,topRight],[topRight,topLeft],[topLeft,left]])
             p.beam([a[0],a[1],.60],[b[0],b[1],.60],.065,border);
         }
-        const brace=cables[id],load=m.run?tests[m.run.stage].slice(f).reduce((sum,n)=>sum+n,0):0;
+        const brace=cables[id],load=activeLoads()?.slice(f).reduce((sum,n)=>sum+n,0)||0;
         function cable(a,b,orientation){
+          const length=m.reducedMotion?Number(brace===orientation||brace===3):paidOut[id][orientation-1];
+          if(length<=0)return;
+          if(length<1){
+            const end=a.map((n,i)=>n+(b[i]-n)*length);
+            p.beam(a,end,.11,'#296c74');p.ball(end[0],end[1],end[2],.21,.21,.21,'#ebc775');
+            return;
+          }
           if(!load||supports(orientation,load)){p.beam(a,b,.11,load?'#067963':'#296c74');return;}
           const sag=[(a[0]+b[0])/2,(a[1]+b[1])/2-.15,zFront];
           p.beam(a,sag,.065,'#798283');p.beam(sag,b,.065,'#798283');
         }
-        if(brace===1||brace===3)cable(left,topRight,1);
-        if(brace===2||brace===3)cable(right,topLeft,2);
+        cable(left,topRight,1);cable(right,topLeft,2);
         for(const point of [topLeft,topRight])p.box(point[0],point[1],zFront,.22,.22,.20,'#465a64');
       }
       // Arrows at the floors show the applied forces and their directions.
-      for(const loads of (m.run?[tests[m.run.stage]]:tests)){
+      for(const loads of (activeLoads()?[activeLoads()]:tests)){
         const pull=loads[f];if(!pull)continue;
         const sign=Math.sign(pull),tip=-sign*3.24+drift(f+1),tail=tip-sign*(.76+pressure()*.18);
         const c=sign>0?'#b55035':'#356c9b';
@@ -453,6 +805,10 @@ function tower(level){
         for(const dy of [-.19,.19])p.beam([tip-sign*.24,yTop+dy,.11],[tip,yTop,.11],.10,c);
       }
     }
+    const plumbX=2.78+drift(floors);
+    p.beam([plumbX,foot+height*floors,.85],[plumbX,foot+.26,.85],.033,'#394e58');
+    p.cone(plumbX,foot+.2,.85,.16,.20,.16,'#4b6267',0,0,Math.PI);
+    p.box(2.78,foot+.008,.85,.13,.028,.36,palette.gold);
     // A hoist and stacked beams distinguish the temporary works from a finished building.
     const craneX=-4.33,z=-1.54,high=foot+height*floors+1;
     p.box(craneX,.16,z,.7,.27,.65,'#868e88');p.box(craneX,high/2,z,.22,high,.2,'#d5a047');
@@ -463,85 +819,76 @@ function tower(level){
   return m;
 }
 function bridgeSpan(level){
-  const m=round(3,'spans'),gaps=[[1.08,1.88,1.4],[.92,2.04,1.24],[.76,2.36,1.08]][level];
-  const start=[-3.6,-.95,1.88],limit=.26-level*.045;
-  const weights=[[1,1,1],[1,1,2],[1,1,1]][level];
-  const boatLane=i=>level===2&&i!==1;
-  // Simply supported center-loaded beam: deflection scales with P*L^3/I.
-  // Rotating a 2:1 rectangular girder increases its second moment fourfold.
-  const bend=(i,edge)=>Math.round(22*gaps[i]**3*weights[i]/(edge?4:1))/10;
-  const brief=i=>(boatLane(i)?'Boat passage. Leave room beneath the deck.':weights[i]===2?'Double load on this crossing.':'Cart load test.')+' Bend limit 8 mm.';
-  Object.assign(m,{length:.6,edge:false,placed:[],motion:0,trial:null,car:-4.15,notice:brief(0)});
-  m.objective='Fit the deck to each gap and turn its girders to carry the cart.';
-  m.takeaway=()=>{
-    const i=1;
-    if(level===2)return 'Your shallow girders left room for boats. On the '+gaps[i].toFixed(2)+' m crossing, turning the same girders on edge kept the deck stiff enough.';
-    return 'On the '+gaps[i].toFixed(2)+' m span, turning the same girders on edge cut predicted bending from '+bend(i,false)+' to '+bend(i,true)+' mm.';
-  };
+  const m=round(1,'crossing'),needs=[[1,0,0],[1,1,0],[1,2,1]][level],braces=[0,0,0];
+  const required=needs.reduce((a,b)=>a+b,0),bits=n=>Number(Boolean(n&1))+Number(Boolean(n&2));
+  const names=['first','middle','last'];
+  let slant=1,car=-3.9,driving=false;
+  const fitted=braces.map(()=>[0,0]);
+  let inspection=null;
+  m.cursor=0;
+  m.objective=['Brace the first bay for the cart.','Brace the first two bays for the cart.','Brace all three bays. The middle needs two braces.'][level];
+  m.notice='Add one brace for each gold block.';
+  m.selectBay=x=>{if(driving||x< -3||x>=3)return false;m.cursor=Math.floor((x+3)/2);return true;};
+  m.chooseBrace=n=>{if(!driving){slant=n;m.notice='Tap a section to add or remove this brace.';}};
   m.input=k=>{
-    if(m.motion||m.ended)return;
-    if(k==='left'||k==='right')m.length=clip(m.length+(k==='right'?.16:-.16),.44,2.68);
-    if(k==='up'){m.edge=!m.edge;m.notice=(m.edge?'Girders on edge. ':'Girders laid flat. ')+brief(m.score);}
-    if(k!=='act')return;
-    const i=m.score,delta=m.length-gaps[i];
-    if(Math.abs(delta)>limit){m.notice=delta<0?'The tip missed the far support. Extend the deck.':'The tip passed the bearing pad. Shorten the deck.';return;}
-    if(boatLane(i)&&m.edge){m.notice='The deep girders block the boat. Lay them flat and check the bend.';return;}
-    m.trial={i,from:m.car,sag:bend(i,m.edge),edge:m.edge,length:m.length};m.motion=1;
-    m.notice='Load test in progress.';
+    if(driving||m.ended)return;
+    if(k==='left'||k==='right')m.cursor=clip(m.cursor+(k==='right'?1:-1),0,2);
+    if(k==='up'||k==='down')m.chooseBrace(k==='up'?1:2);
+    if(k==='act'){braces[m.cursor]^=slant;const count=bits(braces[m.cursor]);m.notice='The '+names[m.cursor]+' section now has '+count+(count===1?' brace.':' braces.');}
+    if(k==='test'){
+      const weak=needs.findIndex((n,i)=>bits(braces[i])<n);
+      if(weak>=0){m.cursor=weak;inspection=m.reducedMotion?null:{stop:-3.43+2*weak,hold:.32};const missing=needs[weak]-bits(braces[weak]);m.notice='Add '+missing+' more '+(missing===1?'brace':'braces')+' to the '+names[weak]+' section.';return;}
+      inspection=null;driving=true;m.notice='Your bridge holds. Here comes the cart!';
+    }
   };
   m.step=dt=>{
-    if(!m.motion)return;
-    const {i,from,sag,edge,length}=m.trial;
-    m.motion=Math.max(0,m.motion-dt*.72);
-    const t=1-m.motion,mid=start[i]+gaps[i]/2,to=i===2?4.48:start[i]+gaps[i]+.17;
-    m.car=sag>8?from+(mid-from)*Math.sin(t*Math.PI):from+(to-from)*t;
-    if(m.motion)return;
-    m.trial=null;
-    if(sag>8){m.car=from;m.notice='The deck bent '+sag+' mm. Turn the girders on edge and retest.';return;}
-    m.placed.push({length,edge});m.score++;m.length=.6;m.edge=false;
-    if(m.score===3)m.end(true,'The cart crossed all three spans.');
-    else m.notice=brief(m.score);
-  };
-  m.read=()=>{
-    const i=Math.min(m.score,2),piece=m.ended?m.placed[i]:m;
-    return ['Deck / gap',piece.length.toFixed(2)+' / '+gaps[i].toFixed(2)+' m',piece.edge?'Bend · on edge':'Bend · flat',bend(i,piece.edge)+' / 8 mm'];
-  };
-  m.draw=(p,t)=>{
-    p.base(10.1,5.5,palette.water,'#608a94');waves(p,t);
-    let left=-5;for(let i=0;i<=3;i++){
-      const end=i<3?start[i]:5;
-      p.box((left+end)/2,.46,0,end-left,.92,1.85,'#9b9988');p.box((left+end)/2,.96,0,end-left,.12,1.92,'#c3ce9f');left=end+(gaps[i]||0);
+    for(let i=0;i<braces.length;i++)for(let j=0;j<2;j++){
+      const target=Number(Boolean(braces[i]&(1<<j)));
+      fitted[i][j]=m.reducedMotion?target:fitted[i][j]+clip(target-fitted[i][j],-dt*3.8,dt*3.8);
     }
+    if(inspection){
+      if(m.reducedMotion){car=-3.9;inspection=null;return;}
+      const gap=inspection.stop-car;
+      car+=clip(gap,-dt*3.3,dt*3.3);
+      if(Math.abs(gap)<.002){
+        inspection.hold-=dt;
+        if(inspection.hold<=0){if(inspection.stop===-3.9)inspection=null;else inspection.stop=-3.9;}
+      }
+      return;
+    }
+    if(!driving)return;
+    car=Math.min(3.9,car+dt*3.5);
+    if(car<3.9)return;
+    driving=false;const used=braces.reduce((n,b)=>n+bits(b),0);
+    m.stars=Math.max(1,3-(used-required));
+    m.takeaway='Your cart crossed on '+used+' '+(used===1?'brace':'braces')+'. This level needs at least '+required+'.';
+    m.point('The cart crossed!');
+  };
+  m.read=()=>['Your brace',slant===1?'Leans right':'Leans left','Section',names[m.cursor]];
+  m.draw=p=>{
+    p.base(9.5,4.6,palette.water,'#608a94');
+    for(const side of [-1,1])p.box(side*3.85,.61,0,1.7,1.22,2.45,'#91aa85');
+    p.box(0,1.2,0,6.8,.17,1.45,'#ac835a');
     for(let i=0;i<3;i++){
-      const bank=start[i]+gaps[i];
-      p.box(bank,.93,0,limit*2+.08,.12,1.48,'#82929a');
-      if(i===m.score&&!m.motion)p.box(bank,1.037,0,.06,.035,1.74,palette.gold);
-      if(boatLane(i)){
-        const bx=start[i]+gaps[i]/2,bz=-1.4;
-        p.box(bx,.18,bz,.37,.2,.76,'#a65540');p.box(bx,.38,bz,.23,.23,.34,'#f6deb8');
-        p.box(bx,.62,bz,.04,.40,.04,'#344d58');
+      const x=-3+2*i;
+      p.box(x+1,1.30,.73,1.94,.085,.13,i===m.cursor?palette.gold:'#556c75');
+      for(const z of [-.67,.67]){
+        p.beam([x,1.30,z],[x,2.55,z],.09,'#536d79');
+        p.beam([x,2.55,z],[x+2,2.55,z],.095,'#536d79');
+        if(i===2)p.beam([x+2,1.3,z],[x+2,2.55,z],.09,'#536d79');
+        for(let j=0;j<2;j++){
+          const length=m.reducedMotion?Number(Boolean(braces[i]&(1<<j))):fitted[i][j];
+          if(!length)continue;
+          const bottom=x+2*j,dir=j?-1:1;
+          p.beam([bottom,1.3,z],[bottom+2*dir*length,1.3+1.25*length,z],.14,j?'#246b86':'#bf692c');
+        }
       }
-      if(i>m.score)continue;
-      const on=i===m.score,{length:len,edge}=m.placed[i]||m;
-      const center=start[i]+len/2;
-      const flex=m.trial?.i===i?Math.max(0,1-Math.abs(m.car-center)/(len*.5))*Math.min(.30,m.trial.sag*.012):0;
-      const depth=edge?.36:.18,width=edge?.18:.36;
-      for(const side of [-1,1]){
-        const x=center+side*len/4,tilt=side*Math.atan2(flex,len/2);
-        p.box(x,1.04-flex/2,0,len/2+.01,.08,1.35,on?'#e3a339':'#bd8a60',0,0,tilt);
-        for(const z of [-.49,.49])p.box(x,.99-depth/2-flex/2,z,len/2+.01,depth,width,edge?'#3e7180':'#776052',0,0,tilt);
-      }
+      for(let j=0;j<needs[i];j++)p.crate(x+.78+j*.5,1.30,-.14,.38,'#d6a23d');
     }
-    const active=m.trial;
-    const cartDrop=active?Math.max(0,1-Math.abs(m.car-(start[active.i]+active.length/2))/(active.length*.5))*Math.min(.30,active.sag*.012):0;
-    p.box(m.car,1.34-cartDrop,0,1.12,.29,.71,'#f3c059');
-    p.box(m.car-.11,1.63-cartDrop,0,.49,.32,.58,'#567884');
-    for(const dx of [-.36,.36])for(const dz of [-.36,.36])
-      p.drum(m.car+dx,1.22-cartDrop,dz,.34,.14,.34,palette.ink,Math.PI/2);
-    if(weights[Math.min(m.score,2)]===2)p.crate(m.car+.24,1.49-cartDrop,0,.36,'#ab7641');
-    p.flag(4.7,1,-.75);
+    p.kart(car,1.32,0,'#b84f3a');p.flag(4,1.22,-.85);
   };return m;
 }
+
 const directions=[[0,-1],[1,0],[0,1],[-1,0]];
 const dirIndex=k=>['up','right','down','left'].indexOf(k);
 function railYard(level){
@@ -554,11 +901,13 @@ function railYard(level){
   const sidings=level===0?[]:level===1?[8]:[0,10];
   const switches=new Set(level?path.filter(id=>id>=4&&id<=7&&!(ports[id].includes(1)&&ports[id].includes(3))):[]);
   for(const id of switches)rot[id]=0;
+  const trackTurns=rot.slice();
   const connections=id=>switches.has(id)?(rot[id]%2?ports[id]:[1,3]):ports[id].map(d=>(d+rot[id])%4);
   Object.assign(m,{cursor:level===0?5:4,run:null,travel:0,parked:{x:-3.96,z:0,angle:0}});
+  let lastRun=null,returning=null;
   m.served=0;m.routeLength=0;
-  m.objective=['Close the gap in the line and dispatch the train.','Pick up the crate at the south depot before delivering it east.','Visit both crate depots on one trip to the east station.'][level];
-  m.notice=level?'Gold levers switch between the main line and a siding.':'The gold rail needs a quarter turn.';
+  m.objective=['Join the tracks so the train reaches the flag.','Pick up the crate, then reach the flag.','Pick up both crates, then reach the flag.'][level];
+  m.notice=level?'Tap a gold lever to switch tracks.':'Tap the gold track to turn it.';
   m.takeaway=()=>level?'The train visited '+sidings.length+' '+(level===1?'depot':'depots')+' in '+m.routeLength+' track tiles. A connected shortcut can still skip a pickup.':'You lined up both ends of the rail, giving the train a continuous path across all four tiles.';
   const pos=id=>[(id%4-1.5)*1.75,(Math.floor(id/4)-1)*1.75];
   function trainPose(run,travel){
@@ -569,7 +918,7 @@ function railYard(level){
       if(!run.steps.length)return {x:-3.5,z:0,angle:0};
     }
     const i=Math.min(index,run.steps.length-1),id=run.steps[i];
-    const entry=i?dir(id,run.steps[i-1]):3,exit=connections(id).find(d=>d!==entry);
+    const entry=i?dir(id,run.steps[i-1]):3,exit=run.exits[i];
     const a=directions[entry],b=directions[exit],center=pos(id),f=Math.min(1,t-i),v=1-f;
     return {x:center[0]+.875*(v*v*a[0]+f*f*b[0]),z:center[1]+.875*(v*v*a[1]+f*f*b[1]),
       angle:Math.atan2(v*a[1]-f*b[1],-v*a[0]+f*b[0])};
@@ -577,54 +926,86 @@ function railYard(level){
   m.input=k=>{
     if(m.run)return;
     const d=dirIndex(k),x=m.cursor%cols,z=Math.floor(m.cursor/cols);
-    if(d>=0){m.cursor=clip(x+directions[d][0],0,3)+cols*clip(z+directions[d][1],0,2);return;}
+    if(d>=0){m.cursor=clip(x+directions[d][0],0,3)+cols*(level?clip(z+directions[d][1],0,2):1);return;}
     if(k==='act'){
-      rot[m.cursor]=(rot[m.cursor]+1)%4;
-      m.notice=switches.has(m.cursor)?(rot[m.cursor]%2?'Switch set for the siding.':'Switch set for the main line.'):'Track turned.';
+      rot[m.cursor]++;m.animating=!m.reducedMotion;
+      m.notice=switches.has(m.cursor)?(rot[m.cursor]%2?'The lever points toward the crates.':'The lever points along the main track.'):'Track turned. Do both ends line up?';
     }
     if(k==='test'){
-      let id=4,entry=3;const steps=[],seen=new Set();let success=false;
+      let id=4,entry=3;const steps=[],routeExits=[],seen=new Set();let success=false;
       while(!seen.has(id)){
         const exits=connections(id);
         if(!exits.includes(entry))break;
         steps.push(id);seen.add(id);
         const out=exits.find(n=>n!==entry),[dx,dz]=directions[out],nx=id%4+dx,nz=Math.floor(id/4)+dz;
+        routeExits.push(out);
         if(id===7&&out===1){success=true;break;}
         if(nx<0||nx>=4||nz<0||nz>=3)break;
         id=nz*cols+nx;entry=(out+2)%4;
       }
-      m.run={steps,success,breakTile:id};m.travel=0;m.served=0;m.notice='Train dispatched.';
+      if(lastRun&&!m.reducedMotion)returning={run:lastRun,travel:m.travel,duration:clip(m.travel*.15,.22,1),time:0};
+      m.run={steps,exits:routeExits,success,breakTile:id};m.travel=0;m.served=0;m.notice='Watch where the train goes.';
     }
   };
   m.step=dt=>{
+    m.animating=false;
+    for(let i=0;i<trackTurns.length;i++){
+      const to=switches.has(i)?rot[i]%2:rot[i],difference=to-trackTurns[i];
+      if(m.reducedMotion||Math.abs(difference)<.005)trackTurns[i]=to;
+      else{trackTurns[i]+=difference*(1-Math.exp(-10*dt));m.animating=true;}
+    }
     if(!m.run)return;
+    if(returning){
+      const step=m.reducedMotion?0:Math.min(dt,returning.duration-returning.time);
+      returning.time+=step;
+      if(!m.reducedMotion&&returning.time<returning.duration)return;
+      returning=null;dt-=step;
+    }
     const run=m.run,duration=.5+run.steps.length+(run.success?.5:0);
     m.travel=Math.min(duration,m.travel+dt*2.2);
     const count=sidings.filter(id=>{const index=run.steps.indexOf(id);return index>=0&&m.travel>=index+1;}).length;
-    if(count>m.served){m.served=count;m.notice='Cargo collected at depot '+count+'.';}
+    if(count>m.served){m.served=count;m.notice='Picked up crate '+count+' of '+sidings.length+'.';}
     if(m.travel<duration)return;
-    m.parked=trainPose(run,duration);m.run=null;
-    if(run.success&&m.served===sidings.length){m.routeLength=run.steps.length;m.point(level?'Every shipment reached the east station.':'The train reached the east station.');}
-    else if(run.success){m.notice='The train reached the station with '+m.served+' of '+sidings.length+' pickups. Switch onto the crate siding.';}
-    else{m.cursor=run.breakTile;m.notice='Track stops here. Try turning the gold tile.';}
+    m.parked=trainPose(run,duration);lastRun=run;m.run=null;
+    if(run.success&&m.served===sidings.length){m.routeLength=run.steps.length;m.point(level?'Every crate made it to the flag.':'The train made it to the flag.');}
+    else if(run.success){m.notice='The train missed a crate. Try the track with the lever.';}
+    else{m.cursor=run.breakTile;m.notice='The track ends here. Turn the gold tile, then try again.';}
   };
-  m.read=()=>['Selected tile',switches.has(m.cursor)?(rot[m.cursor]%2?'Siding':'Main line'):(m.cursor%4+1)+', '+(Math.floor(m.cursor/4)+1),level?'Pickups':'Station',level?m.served+' / '+sidings.length:'East edge'];
+  m.read=()=>['Track tile',switches.has(m.cursor)?(rot[m.cursor]%2?'Crate track':'Main track'):['Top','Middle','Bottom'][Math.floor(m.cursor/4)]+' row, tile '+(m.cursor%4+1),level?'Crates picked up':'Station',level?m.served+' of '+sidings.length:'Finish flag'];
   m.draw=p=>{
     p.base(9,6.2,'#a8c899','#8fa087');
-    for(let i=0;i<12;i++){const [x,z]=pos(i);
+    const run=returning?.run||m.run||lastRun;
+    const fraction=returning?returning.time/returning.duration:0;
+    const travel=returning?returning.travel*(1-fraction*fraction*(3-2*fraction)):m.travel;
+    const pose=m.run?trainPose(run,travel):m.parked;
+    const rear=[pose.x-.82*Math.cos(pose.angle),pose.z+.82*Math.sin(pose.angle)];
+    const pickupOrder=run?run.steps.filter(id=>sidings.includes(id)):[];
+    for(let i=0;i<12;i++){if(!level&&(i<4||i>7))continue;const [x,z]=pos(i);
+      const isSwitch=switches.has(i),turn=m.reducedMotion?(isSwitch?rot[i]%2:rot[i]):trackTurns[i];
       p.box(x,.09,z,1.68,.16,1.68,i===m.cursor?palette.gold:'#d6c7a5');
-      if(switches.has(i)){
+      if(isSwitch){
         p.box(x-.56,.20,z+.56,.37,.08,.25,'#526674');
-        const tip=x-.56+(rot[i]%2?.13:-.13);
+        const tip=x-.56+(turn-.5)*.26;
         p.beam([x-.56,.23,z+.56],[tip,.47,z+.56],.06,'#526674');
         p.ball(tip,.47,z+.56,.15,.15,.15,'#f5b437');
       }
       if(sidings.includes(i)){
         p.box(x+.50,.22,z-.5,.63,.15,.63,'#547c80');
-        const index=m.run?.steps.indexOf(i)??-1;
-        if(index<0||m.travel<index+1)p.crate(x+.50,.30,z-.50,.46,'#b7673e');
+        const index=run?.steps.indexOf(i)??-1;
+        let lift=index<0?0:clip((travel-index-.62)/.38,0,1);
+        if(m.reducedMotion)lift=Math.floor(lift);
+        const fromX=x+.50,fromZ=z-.50,height=.4+.36*Math.max(0,pickupOrder.indexOf(i));
+        p.crate(fromX+(rear[0]-fromX)*lift,.30+(height-.30)*lift+Math.sin(lift*Math.PI)*.78,fromZ+(rear[1]-fromZ)*lift,.36,'#b7673e');
       }
-      const [first,second]=connections(i),a=directions[first],b=directions[second];
+      // Ordinary track cassettes rotate. A switch throws its blades between
+      // routes, keeping a shared approach still whenever it has one.
+      const main=ports[i][0]===3||ports[i][1]===1?[3,1]:[1,3];
+      const ends=ports[i].map((port,n)=>{
+        const bend=((port-main[n]+6)%4)-2;
+        const angle=(isSwitch?main[n]+bend*turn:port+turn)*Math.PI/2;
+        return [Math.sin(angle),-Math.cos(angle)];
+      });
+      const [a,b]=ends;
       // Rails and sleepers follow the same bend as the train.
       const track=(f,side=0)=>{
         const v=1-f,dx=-v*a[0]+f*b[0],dz=-v*a[1]+f*b[1],len=Math.hypot(dx,dz)||1;
@@ -633,58 +1014,89 @@ function railYard(level){
       for(let j=0;j<5;j++){
         const f=(j+.5)/5,tieA=track(f,-.30),tieB=track(f,.30);tieA[1]=tieB[1]=.19;
         p.beam(tieA,tieB,.095,'#947151');
-        for(const side of [-.17,.17])p.beam(track(j/5,side),track((j+1)/5,side),.065,'#44505a');
+        for(const side of [-.17,.17])p.beam(track(j/5,side),track((j+1)/5,side),.10,'#243641');
       }
     }
     for(const side of [-1,1]){
-      for(const z of [-.17,.17])p.beam([side*3.5,.235,z],[side*4.38,.235,z],.065,'#44505a');
+      for(const z of [-.17,.17])p.beam([side*3.5,.235,z],[side*4.38,.235,z],.065,'#243641');
       for(const x of [3.65,3.98,4.31])p.box(side*x,.19,0,.095,.095,.62,'#947151');
     }
-    p.flag(4.22,0,-.62);p.tree(-3.92,-1.95,.86);
+    p.flag(4.22,.45,-.62,'#e56325');p.tree(-3.92,-1.95,.86);
     p.box(3.91,.18,-1.78,1.03,.36,1.55,'#c2ad85');
     p.box(3.91,.62,-1.78,.79,.72,1.18,'#eac681');
     for(const side of [-1,1])p.box(3.91+side*.25,1.05,-1.78,.6,.09,1.43,'#a35541',0,0,-side*.33);
     p.box(3.91,.65,-1.18,.31,.48,.035,'#627e7c');p.box(3.5,.72,-1.78,.035,.29,.49,'#698b94');
-    const pose=m.run?trainPose(m.run,m.travel):m.parked;
     const {x,z,angle:ang}=pose,cs=Math.cos(ang),sn=Math.sin(ang);
     const part=(kind,dx,y,dz,w,h,d,c,rx=0,rz=0)=>p[kind](x+dx*cs+dz*sn,y,z-dx*sn+dz*cs,w,h,d,c,rx,ang,rz);
     part('box',0,.46,0,1.18,.21,.62,'#873f36');part('box',-.34,.77,0,.49,.56,.58,'#c45e44');
     part('box',-.34,.89,.303,.23,.2,.025,'#b6d6d0');part('box',-.34,.89,-.303,.23,.2,.025,'#b6d6d0');
-    part('box',-.34,1.09,0,.65,.11,.76,'#405964');part('drum',.17,.74,0,.48,.67,.48,'#466774',0,Math.PI/2);
+    part('box',-.34,1.09,0,.65,.11,.76,'#405964');part('drum',.17,.74,0,.48,.67,.48,'#24687a',0,Math.PI/2);
     part('drum',.32,1.02,0,.18,.29,.18,'#384951');part('drum',.32,1.19,0,.29,.1,.29,'#354852');
     part('ball',.53,.76,0,.13,.22,.22,'#ffdc83');
+    if(sidings.length)part('box',-.82,.34,0,.58,.12,.56,'#7f5c43');
     for(const dx of [-.42,-.06,.33])for(const dz of [-.32,.32])part('ball',dx,.365,dz,.29,.29,.14,'#283c48');
 
   };return m;
 }
 function marble(level){
   const stops=[[],[[-2.6,-1.65]],[[.75,1.52],[.35,-1.7]]][level].concat([[3.1,-1.82]]);
-  const m=round(stops.length,'stops'),holes=[[-.6,.75],[1.65,-.45],[-1.2,-1.4],[2.85,1.35]].slice(0,2+level);
-  const resistance=[1.9,1.38,.98][level],limit=[1.65,1.2,.9][level],surface=['felt','hardwood','polished wood'][level];
-  Object.assign(m,{x:-3.15,z:1.8,vx:0,vz:0,peak:0});
-  m.objective=(level?'Reach each gold ring':'Reach the gold cup')+' at '+limit+' m/s or slower.';
+  const m=round(stops.length,level?'rings':'ring'),holes=[[-.6,.75],[1.65,-.45],[-1.2,-1.4],[2.85,1.35]].slice(0,2+level);
+  const resistance=[1.9,1.38,.98][level],limit=[1.65,1.2,.9][level];
+  Object.assign(m,{x:-3.15,z:1.8,vx:0,vz:0,tiltX:0,tiltZ:0});
+  m.objective=level?'Slow down inside each of the '+m.goal+' gold rings.':'Roll into the gold ring and slow down.';
+  let pocket=null,rollX=0,rollZ=0;
+  const flags=stops.map(()=>0);
+  const raiseFlags=dt=>flags.forEach((v,i)=>{if(i<m.score)flags[i]=Math.min(1,v+dt*3.5);});
+  function capture([x,z],fell){
+    m.settleFor=fell ? .68 : .32;
+    pocket={x,z,fromX:m.x,fromZ:m.z,fell,time:0};
+    if(m.reducedMotion)m.settle(m.settleFor);
+  }
+  function tilt(x,z,dt){
+    const response=1-Math.exp(-11*dt);
+    m.tiltX=m.reducedMotion?0:m.tiltX+(x-m.tiltX)*response;
+    m.tiltZ=m.reducedMotion?0:m.tiltZ+(z-m.tiltZ)*response;
+  }
+  m.settle=dt=>{
+    if(!pocket)return;
+    tilt(0,0,dt);
+    pocket.time=Math.min(m.settleFor,pocket.time+dt);
+    const t=Math.min(1,pocket.time/(pocket.fell ? .37 : .32)),roll=1-(1-t)**2;
+    moveBall(pocket.fromX+(pocket.x-pocket.fromX)*roll,pocket.fromZ+(pocket.z-pocket.fromZ)*roll);
+    raiseFlags(dt);
+  };
+  function moveBall(x,z){
+    rollX+=(z-m.z)/.29;rollZ-=(x-m.x)/.29;
+    m.x=x;m.z=z;
+  }
   m.step=(dt,k)=>{
     if(m.ended)return;
-    m.tiltX=axis(k,'up','down');m.tiltZ=-axis(k,'left','right');
+    raiseFlags(dt);
+    tilt(axis(k,'up','down'),-axis(k,'left','right'),dt);
     const drag=Math.exp(-resistance*dt);m.vx=(m.vx+axis(k,'left','right')*6.4*dt)*drag;m.vz=(m.vz+axis(k,'up','down')*6.4*dt)*drag;
     const nextX=m.x+m.vx*dt,nextZ=m.z+m.vz*dt;
-    m.x=clip(nextX,-3.65,3.65);m.z=clip(nextZ,-2.35,2.35);
+    moveBall(clip(nextX,-3.65,3.65),clip(nextZ,-2.35,2.35));
     if(m.x!==nextX)m.vx=0;
     if(m.z!==nextZ)m.vz=0;
-    const speed=Math.hypot(m.vx,m.vz);m.peak=Math.max(speed,m.peak);
-    if(holes.some(([x,z])=>Math.hypot(x-m.x,z-m.z)<.4)){m.end(false,'The marble fell through. Tilt against its motion to brake before the hole.');return;}
+    const speed=Math.hypot(m.vx,m.vz);
+    const hole=holes.find(([x,z])=>Math.hypot(x-m.x,z-m.z)<.4);
+    if(hole){capture(hole,true);m.end(false,'The marble fell through. Tilt away from the hole earlier.');return;}
     const [x,z]=stops[m.score];
     if(Math.hypot(m.x-x,m.z-z)<.53){
       if(speed<=limit){
-        m.point('Stop captured. Roll to the next gold ring.');
+        m.point('You caught the ring. Roll toward the next one.');
         if(m.won){
+          capture([x,z],false);
           m.notice='The cup caught the marble.';
-          m.takeaway='On '+surface+', your marble slowed from a peak of '+m.peak.toFixed(1)+' m/s to '+speed.toFixed(1)+' m/s, slow enough for the cup to catch it.';
+          m.takeaway='Tilting back slowed the marble enough for the cup to catch it.';
         }
-      }else m.notice='Too fast to capture. Tilt back to brake.';
+      }else m.notice='Too fast! Tilt back to slow down.';
     }
   };
-  m.read=()=>['Speed · '+surface,Math.hypot(m.vx,m.vz).toFixed(1)+' m/s','Capture speed','≤ '+limit+' m/s'];
+  m.read=()=>{
+    const speed=Math.hypot(m.vx,m.vz);
+    return ['Your marble',m.ended||speed<.04?'Still':speed<=limit?'Slow enough':'Too fast','Rings reached',m.score+' of '+m.goal];
+  };
   m.draw=p=>{p.tilt((m.tiltX||0)*.09,(m.tiltZ||0)*.09);p.base(8.15,5.45,'#dfbb80','#936c52');
     for(const x of [-4,4])p.box(x,.18,0,.14,.36,5.44,'#a87f57');
     for(const z of [-2.64,2.64])p.box(0,.18,z,7.94,.36,.14,'#b48b62');
@@ -693,10 +1105,22 @@ function marble(level){
       const color=i===m.score?palette.gold:i<m.score?palette.mint:'#ad966f';
       p.drum(x,.022,z,1.13,.04,1.13,color);p.drum(x,.047,z,.78,.025,.78,'#957441');
       if(i===m.score)p.ring(x,.072,z,1.33,1.33,.32,color,-Math.PI/2);
+      const lift=m.reducedMotion?Number(i<m.score):flags[i];
+      const poleX=x+.52;
+      p.drum(poleX,.1,z,.17,.19,.17,'#6e6b62');
+      if(lift>0){
+        p.box(poleX,.12+.32*lift,z,.055,.64*lift,.055,'#536767');
+        p.box(poleX+.13,.13+.58*lift,z,.29,.18*lift,.06,palette.mint);
+      }
     });
     const coastX=clip(m.x+m.vx/resistance,-3.65,3.65),coastZ=clip(m.z+m.vz/resistance,-2.35,2.35);
-    if(Math.hypot(coastX-m.x,coastZ-m.z)>.35)p.ring(coastX,.09,coastZ,.37,.37,.35,'#245c70',-Math.PI/2);
-    p.ball(m.x,.31,m.z,.58,.58,.58,'#609fb6');
+    if(!pocket&&Math.hypot(coastX-m.x,coastZ-m.z)>.35)p.ring(coastX,.09,coastZ,.37,.37,.35,'#245c70',-Math.PI/2);
+    const time=pocket?.time??0,drop=pocket?.fell ? 3.9*Math.max(0,time-.12)**2 : time*.25;
+    if(drop<.6){
+      const y=.31-drop;
+      p.ball(m.x,y,m.z,.58,.58,.58,'#609fb6');
+      p.ring(m.x,y,m.z,.61,.61,.5,'#f5df9a',m.reducedMotion?.62:rollX+.62,.48,m.reducedMotion?0:rollZ);
+    }
   };return m;
 }
 function garden(level){
@@ -704,6 +1128,15 @@ function garden(level){
   const supply=[Infinity,11,13][level];
   Object.assign(m,{jugs:[0,0],display:[0,0],cursor:1,drawn:0,
     objective:'Measure '+target+' L in either jug'+(level?' from a '+supply+' L rain tank.':'.')});
+  let flow=null,bloom=0,drawnVolume=0,flowSpeed=1;
+  const pending=[];
+  const startFlow=(kind,source,from)=>{
+    if(m.reducedMotion){flow=null;pending.length=0;drawnVolume=m.drawn;m.display=m.jugs.slice();return;}
+    const action={kind,source,from,to:m.jugs.slice(),drawn:m.drawn,time:0};
+    if(flow)pending.push(action);else flow=action;
+    // Finish every accepted transfer in order, even when several buttons are tapped together.
+    flowSpeed=Math.max(1,(.84*(1+pending.length)-flow.time)/.90);
+  };
   m.input=k=>{
     if(k==='left'||k==='right'){m.cursor=k==='left'?0:1;return;}
     const i=m.cursor,j=1-i;
@@ -712,18 +1145,22 @@ function garden(level){
       if(m.jugs[i]===caps[i]){m.notice='Already full.';return;}
       const added=caps[i]-m.jugs[i];
       if(m.drawn+added>supply){
+        startFlow('dry',i,before);m.settleFor=.92;
         m.end(false,'That fill needs '+added+' L. Only '+(supply-m.drawn)+' L remains in the rain tank.');return;
       }
       m.drawn+=added;
       m.jugs[i]=caps[i];m.notice='Jug filled.';
+      startFlow('fill',i,before);
     }else if(k==='test'){
       if(!m.jugs[i]){m.notice='This jug is empty.';return;}
       const n=Math.min(m.jugs[i],caps[j]-m.jugs[j]);
       if(!n){m.notice='The other jug is full.';return;}
       m.jugs[i]-=n;m.jugs[j]+=n;m.notice='Poured '+n+(n===1?' litre.':' litres.');
+      startFlow('pour',i,before);
     }else if(k==='down'){
       if(!m.jugs[i]){m.notice='Already empty.';return;}
       m.jugs[i]=0;m.notice='Jug emptied.';
+      startFlow('drain',i,before);
     }else return;
     if(level)m.notice+=' Tank has '+(supply-m.drawn)+' L left.';
     if(m.jugs.includes(target)){
@@ -731,35 +1168,90 @@ function garden(level){
       m.takeaway=m.jugs[i]===target
         ?'The other jug had room for '+transferred+' L. Pouring that much from '+before[i]+' L left exactly '+target+' L.'
         :'You added '+transferred+' L to '+before[j]+' L to measure '+target+' L for the seedlings.';
-      m.display=m.jugs.slice();m.point('Garden watered with exactly '+target+' L.');
+      m.settleFor=1.55;m.point('Garden watered with exactly '+target+' L.');
     }
   };
-  m.step=dt=>{m.display=m.display.map((v,i)=>v+(m.jugs[i]-v)*(1-Math.exp(-10*dt)));};
-  m.read=()=>[m.cursor===0?'Left jug · selected':'Left jug',m.jugs[0]+' / '+caps[0]+' L',m.cursor===1?'Right jug · selected':'Right jug',m.jugs[1]+' / '+caps[1]+' L'];
+  m.step=m.settle=dt=>{
+    if(m.reducedMotion){flow=null;pending.length=0;}
+    let advance=dt*flowSpeed;
+    while(flow&&advance>=.84-flow.time){
+      advance-=.84-flow.time;flow=pending.shift()||null;
+    }
+    if(flow){
+      flow.time+=advance;
+      const mix=clip((flow.time-(flow.kind==='fill'?.10:.18))/.43,0,1);
+      m.display=flow.from.map((v,i)=>v+(flow.to[i]-v)*mix);
+      const added=flow.kind==='fill'?flow.to[flow.source]-flow.from[flow.source]:0;
+      drawnVolume=flow.drawn-added*(1-mix);
+    }else{m.display=m.jugs.slice();drawnVolume=m.drawn;}
+    if(m.won&&!pending.length&&(!flow||flow.time>.2))bloom=m.reducedMotion?1:Math.min(1,bloom+dt/.66);
+  };
+  m.progressLabel=()=>{
+    if(m.won)return target+' liters measured';
+    if(!level){const total=m.jugs[0]+m.jugs[1];return total+(total===1?' liter':' liters')+' in your jugs';}
+    const left=supply-m.drawn;return 'Tank · '+left+(left===1?' liter':' liters')+' left';
+  };
+  m.read=()=>[m.cursor===0?'Left jug · picked':'Left jug',m.jugs[0]+' of '+caps[0]+' liters',m.cursor===1?'Right jug · picked':'Right jug',m.jugs[1]+' of '+caps[1]+' liters'];
   m.draw=p=>{
     p.base(8.5,5.6,'#aacb94','#9b9b77');
     if(level){
-      const remaining=(supply-m.drawn)/supply,x=-3.06,z=-1.55,h=1.6;
+      const remaining=(supply-drawnVolume)/supply,x=-3.06,z=-1.55,h=1.6;
       p.drum(x,.16,z,1.08,.25,1.08,'#666f69');
       if(remaining>.001)p.drum(x,.29+h*remaining/2,z,.91,h*remaining,.91,'#68b6c8');
       for(const dx of [-.49,.49])p.box(x+dx,1.05,z,.08,h,.11,'#8d9486');
       p.drum(x,1.9,z,1.13,.13,1.13,'#788a7d');
       p.beam([x,.24,z],[x,.24,-.41],.11,'#72847c');p.beam([x,.24,-.41],[-1.57,.24,-.41],.11,'#72847c');
     }
+    p.box(0,.08,.56,.94,.09,1.05,'#616e69');
+    for(let n=-2;n<=2;n++)p.box(n*.15,.14,.56,.045,.06,.83,'#abb4a5');
+    p.beam([-1.5,.18,-.88],[1.5,.18,-.88],.13,'#718880');
     for(let i=0;i<2;i++){
       const x=i?1.5:-1.5,h=caps[i]*.34+.35,f=m.display[i]*.34;
+      const active=flow?.source===i,kind=active?flow.kind:'',t=active?flow.time:0;
+      const lifting=kind==='pour'||kind==='drain',dir=i?-1:1;
+      const grip=lifting?Math.min(1,t/.21,(.84-t)/.22):0;
+      const tilt=-dir*.55*grip,destinationHeight=kind==='pour'?caps[1-i]*.34+.73:.16;
+      const lift=grip*Math.max(.74,destinationHeight-h*.78+.74);
+      const shiftX=dir*.66*grip,shiftZ=(kind==='drain'?.42:0)*grip;
+      const pos=(dx,y,z)=>[x+shiftX+dx*Math.cos(tilt)-y*Math.sin(tilt),
+        lift+.27+dx*Math.sin(tilt)+y*Math.cos(tilt),shiftZ+z];
+      const rim=h+.03,tapHeight=rim+.93;
+      p.beam([x,.18,-.88],[x,tapHeight,-.88],.14,'#718880');
+      p.beam([x,tapHeight,-.88],[x,tapHeight,-.13],.14,'#718880');
+      p.drum(x,tapHeight-.08,-.13,.2,.18,.2,kind==='dry'?'#be6447':'#677c76');
       p.drum(x,.12,0,2.12,.21,2.12,i===m.cursor?palette.gold:'#b7a180');
-      p.drum(x,.27,0,1.66,.21,1.66,'#b87955');
+      p.drum(...pos(0,0,0),1.66,.21,1.66,'#b87955',0,0,tilt);
       // Open measurement cages make the water and the one-litre marks visible.
-      for(const dx of [-.76,.76])p.box(x+dx,h/2+.29,0,.1,h,.14,'#966d55');
-      for(let n=1;n<=caps[i];n++)p.box(x+.63,.32+n*.34,.09,.32,.045,.06,'#534e43');
-      p.ring(x,h+.25,0,1.7,1.7,.75,'#d6a36e',-Math.PI/2);
-      if(f>.012)p.drum(x,.35+f/2,0,1.45,f,1.45,'#62b9cd');
+      for(const dx of [-.76,.76])p.box(...pos(dx,h/2+.02,0),.1,h,.14,'#966d55',0,0,tilt);
+      for(let n=1;n<=caps[i];n++)p.box(...pos(.63,.05+n*.34,.09),.32,.045,.06,'#534e43',0,0,tilt);
+      for(let n=0;n<12;n++){
+        const a=n*Math.PI/6,b=(n+1)*Math.PI/6;
+        p.beam(pos(.79*Math.cos(a),rim,.79*Math.sin(a)),pos(.79*Math.cos(b),rim,.79*Math.sin(b)),.105,'#d6a36e');
+      }
+      if(f>.012)p.drum(...pos(0,.08+f/2,0),1.45,f,1.45,'#62b9cd',0,0,tilt);
+      if(active){
+        const fill=kind==='fill'||kind==='dry';
+        const origin=fill?[x,tapHeight-.19,-.13]:pos(dir*.77,rim,.02);
+        const endX=fill?x:kind==='drain'?0:-x,endZ=kind==='drain'?.56:0;
+        const endY=fill?.36+f:kind==='drain'?.17:.37+m.display[1-i]*.34;
+        const travel=.33,elapsed=t-(fill?0:.15);
+        const path=u=>[origin[0]+(endX-origin[0])*u,origin[1]+(endY-origin[1])*u*u,origin[2]+(endZ-origin[2])*u];
+        const head=clip(elapsed/travel,0,1),tail=clip((elapsed-.35)/travel,0,1);
+        if(kind!=='dry'&&head>tail){
+          for(let n=0;n<4;n++)p.beam(path(tail+(head-tail)*n/4),path(tail+(head-tail)*(n+1)/4),.11,'#2e87a4');
+        }
+        for(let n=0;n<(kind==='dry'?2:10);n++){
+          const u=(elapsed-n*.043)/travel;
+          if(u<0||u>1)continue;
+          p.ball(...path(u),.13,.19,.13,'#338da9');
+        }
+      }
     }
     for(let i=0;i<5;i++){
       const x=i*.86-1.7,z=-1.9;p.drum(x,.16,z,.57,.32,.57,'#b66f52');
-      p.beam([x,.32,z],[x,.75,z],.085,'#599265');p.ball(x-.1,.57,z,.36,.17,.19,'#85b86e');
-      if(m.won)p.ball(x,.8,z,.35,.33,.32,palette.gold);
+      const growth=clip((bloom-.31-i*.045)*2.5,0,1),top=.75+growth*.43;
+      p.beam([x,.32,z],[x,top,z],.085,'#599265');p.ball(x-.1,.57+growth*.19,z,.36,.17,.19,'#85b86e');
+      if(growth>.01)p.ball(x,top+.06,z,.35*growth,.33*growth,.32*growth,palette.gold);
     }
   };return m;
 }
@@ -771,14 +1263,16 @@ function creek(level){
   ][level];
   const m=round(setup.inlets.length,'caught'),pitch=1.43,bank=2.48;
   const laneX=lane=>(lane-2)*pitch;
-  const booms=setup.stations.map(([lane,z,dir])=>({lane,z,dir}));
-  const nets=setup.nets.map(([lane,capacity])=>({lane,capacity,count:0}));
+  const swing=Math.atan2(pitch,.93),arm=Math.hypot(pitch,.93);
+  const booms=setup.stations.map(([lane,z,dir])=>({lane,z,dir,angle:dir*swing}));
+  const nets=setup.nets.map(([lane,capacity])=>({lane,capacity,count:0,impact:1}));
   const waterway=Array.from(new Set(booms.map(b=>b.z))).sort((a,b)=>a-b);
-  let bottles=[],testing=false,runTime=0,misses=0,overflows=0;
+  let bottles=[],returned=[],resetProgress=1,testing=false,runTime=0,misses=0,overflows=0;
   Object.assign(m,{cursor:0,objective:level===2?'Split four bottles between two baskets. Each holds two.':'Angle the floating booms to guide every bottle into the basket.',
     notice:'The current flows toward the baskets. Turn a boom, then release the bottles.'});
   function resetTrial(){
-    testing=false;runTime=0;m.score=0;misses=0;overflows=0;nets.forEach(n=>n.count=0);
+    if(!m.reducedMotion&&bottles.some(b=>b.done)){returned=bottles;resetProgress=0;}
+    testing=false;runTime=0;m.score=0;misses=0;overflows=0;nets.forEach(n=>{n.count=0;n.impact=1;});
     bottles=setup.inlets.map((lane,i)=>{
       const offset=setup.inlets[i-1]===lane?.24:setup.inlets[i+1]===lane?-.24:0;
       return {lane,x:laneX(lane)+offset,z:-bank-i*.16,route:null,done:false};
@@ -800,7 +1294,7 @@ function creek(level){
     if(testing)return false;
     let nearest=-1,distance=.62;
     booms.forEach((b,i)=>{
-      const dx=b.dir*pitch,dz=.93,ox=x-laneX(b.lane),oz=z-b.z+.39;
+      const dx=Math.sin(b.angle)*arm,dz=Math.cos(b.angle)*arm,ox=x-laneX(b.lane),oz=z-b.z+.39;
       const u=clip((ox*dx+oz*dz)/(dx*dx+dz*dz),0,1);
       const d=Math.hypot(ox-dx*u,oz-dz*u);
       if(d<distance){nearest=i;distance=d;}
@@ -813,13 +1307,23 @@ function creek(level){
     if(k==='left'||k==='right'){m.cursor=(m.cursor+booms.length+(k==='right'?1:-1))%booms.length;return;}
     if(k==='act'){
       resetTrial();const b=booms[m.cursor];b.dir*=-1;
+      if(m.reducedMotion)b.angle=b.dir*swing;
       m.notice='Boom '+(m.cursor+1)+' will guide floating litter '+(b.dir<0?'left.':'right.');return;
     }
     if(k!=='test')return;
     resetTrial();testing=true;bottles.forEach(b=>b.route=route(b));
     m.notice='Watch where the current takes each bottle.';
   };
+  m.settle=dt=>{
+    resetProgress=m.reducedMotion?1:Math.min(1,resetProgress+dt/.42);
+    if(resetProgress===1)returned=[];
+    for(const b of booms){const target=b.dir*swing;
+      b.angle=m.reducedMotion?target:b.angle+(target-b.angle)*(1-Math.exp(-8*dt));}
+    for(const n of nets)n.impact=m.reducedMotion?1:Math.min(1,n.impact+dt/.56);
+    for(const b of bottles)if(b.done)b.arrival=m.reducedMotion?1:Math.min(1,b.arrival+dt/.57);
+  };
   m.step=dt=>{
+    m.settle(dt);
     if(!testing)return;
     runTime+=dt;
     for(const b of bottles){
@@ -830,9 +1334,10 @@ function creek(level){
       const [z0,x0]=points[i-1],[z1,x1]=points[i];
       b.x=x0+(x1-x0)*(b.z-z0)/(z1-z0);
       if(b.z<bank)continue;
-      b.done=true;const net=nets.find(n=>n.lane===b.route.outlet);
-      if(net&&net.count<net.capacity){b.caught=true;net.count++;m.score++;}
-      else{b.z+=.65;if(net)overflows++;else misses++;}
+      b.done=true;b.arrival=m.reducedMotion?1:0;const net=nets.find(n=>n.lane===b.route.outlet);
+      if(net)net.impact=m.reducedMotion?1:0;
+      if(net&&net.count<net.capacity){b.caught=true;b.slot=net.count++;m.score++;}
+      else{b.overflow=Boolean(net);if(net)overflows++;else misses++;}
     }
     if(!bottles.every(b=>b.done))return;
     testing=false;
@@ -840,25 +1345,26 @@ function creek(level){
       const diverted=bottles.filter(b=>b.lane!==b.route.outlet).length;
       m.takeaway=level===2?'Your upstream split sent two bottles to each bank, keeping both baskets within capacity.':
         'Your '+(booms.length===1?'boom diverted':'booms diverted')+' '+diverted+' bottles sideways. The current carried the third straight into the same basket.';
-      m.end(true,'Every test bottle reached a collection basket.');
+      m.settleFor=.58;m.end(true,'Every test bottle reached a collection basket.');
     }else{
       m.notice=m.score+' of '+m.goal+' caught. '+(overflows?overflows+' reached a full basket. ':'')+(misses?misses+' missed the basket. ':'')+'Adjust a boom and test again.';
     }
   };
-  m.read=()=>['Boom '+(m.cursor+1)+' of '+booms.length,booms[m.cursor].dir<0?'Points left':'Points right',
-    'Basket loads',nets.map(n=>(n.lane===0?'Left':n.lane===4?'Right':'Center')+' '+n.count+'/'+n.capacity).join(' · ')];
+  m.progressLabel=()=>m.score+' of '+m.goal+' bottles caught';
+  m.read=()=>['Arm '+(m.cursor+1)+' of '+booms.length,booms[m.cursor].dir<0?'Points left':'Points right',
+    'Bottles in baskets',nets.map(n=>(n.lane===0?'Left':n.lane===4?'Right':'Center')+' '+n.count+'/'+n.capacity).join(' · ')];
   m.draw=(p,t)=>{
     p.base(8.8,7,palette.water,'#749397');
     for(const x of [-4,4]){p.box(x,.13,0,.78,.31,6.95,'#789871');p.box(x,.29,.05,.42,.08,6.7,'#acc48c');}
     for(let lane=0;lane<5;lane++)for(let i=0;i<3;i++){
-      const x=laneX(lane),z=(i*1.8+t*.48+lane*.29)%5.45-2.7;
+      const x=laneX(lane),z=(i*1.8+(m.reducedMotion?0:t*.48)+lane*.29)%5.45-2.7;
       p.beam([x-.13,.05,z-.13],[x,.05,z],.034,'#b1dfdb');p.beam([x+.13,.05,z-.13],[x,.05,z],.034,'#b1dfdb');
     }
     nets.forEach(n=>{
-      const x=laneX(n.lane);p.box(x,.12,bank+.24,1.08,.18,.7,'#727c69');
-      for(const dx of [-.55,.55])p.box(x+dx,.31,bank+.13,.09,.5,.93,'#b28e4f');
-      p.box(x,.31,bank+.57,1.18,.5,.09,'#c99c4c');
-      for(let i=0;i<n.count;i++)p.ball(x+(i%2-.5)*.37,.38,bank+Math.floor(i/2)*.32,.31,.43,.3,palette.cream);
+      const x=laneX(n.lane),shake=.17*Math.sin(n.impact*Math.PI*2)*(1-n.impact);
+      p.box(x,.12,bank+.24+shake,1.08,.18,.7,'#727c69');
+      for(const dx of [-.55,.55])p.box(x+dx,.31,bank+.13+shake,.09,.5,.93,'#b28e4f');
+      p.box(x,.31,bank+.57+shake,1.18,.5,.09,'#c99c4c');
     });
     booms.forEach((b,i)=>{
       const x=laneX(b.lane),z=b.z;
@@ -866,12 +1372,27 @@ function creek(level){
       p.drum(x,.24,z-.39,.26,.45,.26,'#48575b');
       for(let j=0;j<4;j++){
         const a=j/4,u=(j+1)/4;
-        p.beam([x+b.dir*pitch*a,.22,z-.39+a*.93],[x+b.dir*pitch*u,.22,z-.39+u*.93],.17,j%2?'#f3ead6':'#d17648');
+        const dx=Math.sin(b.angle)*arm,dz=Math.cos(b.angle)*arm;
+        p.beam([x+dx*a,.22,z-.39+a*dz],[x+dx*u,.22,z-.39+u*dz],.17,j%2?'#f3ead6':'#d17648');
       }
     });
-    bottles.forEach(b=>{if(b.caught)return;
-      p.drum(b.x,.25,b.z,.33,.42,.33,palette.cream);p.drum(b.x,.27,b.z,.34,.14,.34,'#d87549');p.drum(b.x,.49,b.z,.16,.09,.16,palette.gold);
-    });
+    const drawBottle=(b,scale,leaving)=>{
+      if(scale<.008)return;
+      const u=b.arrival||0,side=b.x>0?-1:1;
+      const dx=b.caught?((b.slot%2)-.5)*.47*u:b.overflow?side*.8*u:0;
+      const dz=b.caught?(.11+Math.floor(b.slot/2)*.27)*u:.69*u;
+      const x=b.x+dx,z=b.z+dz+(leaving?.3*(1-scale):0),y=.25+(b.caught?.1*u:0)+.31*Math.sin(Math.PI*u)-.2*(1-scale);
+      const tilt=(b.caught?-.33:b.overflow?.68:0)*u;
+      p.drum(x,y,z,.33*scale,.42*scale,.33*scale,palette.cream,0,0,tilt);
+      p.drum(x,y+.02*scale,z,.34*scale,.14*scale,.34*scale,'#d87549',0,0,tilt);
+      p.drum(x-.24*scale*Math.sin(tilt),y+.24*scale*Math.cos(tilt),z,.16*scale,.09*scale,.16*scale,palette.gold,0,0,tilt);
+      if(testing&&!b.done&&!m.reducedMotion&&scale>.9){
+        for(const s of [-1,1])p.beam([x+s*.12,.06,z-.12],[x+s*.29,.06,z-.52],.055,'#c1e9e4');
+      }
+    };
+    const arrival=resetProgress*resetProgress*(3-2*resetProgress);
+    returned.forEach(b=>drawBottle(b,1-arrival,true));
+    bottles.forEach(b=>drawBottle(b,arrival,false));
   };
   resetTrial();return m;
 }
@@ -880,8 +1401,11 @@ function solarArray(level){
   const daylight=[18,16,16][level],start=-1.05,end=1.05,turnCost=[0,.45,.85][level];
   const clouds=[[],[[6,9]],[[3,6.2],[9,11.4]]][level];
   Object.assign(m,{angle:start,orbit:start,clock:0,charge:0,power:2.4,shade:false});
-  m.objective='Store '+m.goal+' joules before sunset.'+(level?' Turning the tracker uses battery energy.':'');
-  let baseline=0,motorEnergy=0;
+  m.objective='Point the panel at the sun. Fill the battery by sunset.';
+  m.batteryPercent=()=>clip(Math.floor(100*m.charge/m.goal),0,100);
+  m.progressLabel=()=>'Battery '+m.batteryPercent()+'% full';
+  let baseline=0,motorEnergy=0,currentPhase=0,shutdown=0;
+  m.settle=dt=>{shutdown=m.reducedMotion?1:Math.min(1,shutdown+dt/.72);};
   m.step=(dt,k)=>{
     dt=Math.min(dt,daylight-m.clock);m.clock+=dt;
     m.orbit=start+(end-start)*m.clock/daylight;
@@ -890,6 +1414,7 @@ function solarArray(level){
     m.shade=clouds.some(([a,b])=>m.clock>=a&&m.clock<b);
     const available=m.shade?.84:2.4;
     m.power=available*Math.max(0,Math.cos(m.orbit-m.angle));
+    currentPhase=(currentPhase+dt*m.power*.55)%1;
     baseline+=available*Math.max(0,Math.cos(m.orbit-start))*dt;
     const used=Math.abs(m.angle-old)*turnCost;motorEnergy+=used;
     m.charge=Math.max(0,m.charge+m.power*dt-used);
@@ -898,11 +1423,17 @@ function solarArray(level){
       m.takeaway='Your tracker stored '+m.goal+' J'+(level?' after '+motorEnergy.toFixed(1)+' J of motor work':'')+'. Left at its sunrise angle, it would have stored '+baseline.toFixed(1)+' J in the same light.';
       m.end(true,'The battery reached its energy target.');
     }else if(m.clock>=daylight)m.end(false,'Sunset with '+m.charge.toFixed(1)+' of '+m.goal+' J. '+(level?'Aim the panel at the sun and move only when needed.':'Tilt right with the sun to raise panel output.'));
+    if(m.ended)m.settleFor=.72;
   };
-  m.read=()=>[m.shade?'Panel · shade':'Panel · sun',m.power.toFixed(1)+' W','Daylight',Math.ceil(daylight-m.clock)+' s'];
+  m.read=()=>{
+    const seconds=Math.ceil(daylight-m.clock);
+    const light=seconds===0&&!m.won?'Sunset':m.power<.2?'Almost none':m.shade?'Dim through clouds':m.power>=2?'Lots':m.power>=1?'Some':'A little';
+    return ['Sunlight on panel',light,'Time left',seconds+(seconds===1?' second':' seconds')];
+  };
   m.draw=p=>{
     p.base(8.9,5,'#adc594','#8b9d80');
-    const x=Math.sin(m.orbit)*3.25,y=1.34+Math.cos(m.orbit)*3.25;
+    const x=Math.sin(m.orbit)*3.25;
+    const sunset=m.ended&&!m.won?shutdown:0,y=(1.34+Math.cos(m.orbit)*3.25)*(1-sunset)+.22*sunset;
     p.ball(x,y,-.8,.85,.85,.85,'#ffc04f');
     for(let i=0;i<8;i++){const a=i*Math.PI/4,dx=Math.sin(a),dy=Math.cos(a);
       p.beam([x+dx*.53,y+dy*.53,-.8],[x+dx*.72,y+dy*.72,-.8],.075,'#ffc65c');}
@@ -910,19 +1441,67 @@ function solarArray(level){
     const a=-m.angle,cy=1.34;
     p.box(0,cy,0,2.73,.14,1.66,m.power>1.9?'#68c4b2':'#416b86',0,0,a);
     p.beam([0,cy,0],[Math.sin(m.angle)*.79,cy+Math.cos(m.angle)*.79,0],.06,'#dfb658');
-    if(m.shade)for(let i=-1;i<=1;i++)p.ball(x+i*.36,y-.09+(.14*(1-Math.abs(i))),-.18,.79,.51,.39,'#b6c5c8');
+    for(const [begin,end] of clouds){
+      if(m.clock<begin-.65||m.clock>end+.65)continue;
+      const offset=m.clock<begin?(begin-m.clock)*2.8:m.clock>end?(end-m.clock)*2.8:0;
+      const size=clip(1-Math.abs(offset)/1.82,.01,1);
+      for(let i=-1;i<=1;i++)p.ball(x+offset+i*.36*size,y-.09+.14*(1-Math.abs(i)),-.18,.79*size,.51*size,.39*size,'#b6c5c8');
+    }
     for(let i=-2;i<=2;i++){const dx=i*.5;p.box(dx*Math.cos(a)-.09*Math.sin(a),cy+dx*Math.sin(a)+.09*Math.cos(a),0,.035,.023,1.62,'#c5dbd9',0,0,a);}
     for(const z of [-.48,0,.48])p.box(-.09*Math.sin(a),cy+.09*Math.cos(a),z,2.67,.026,.026,'#bbd5d9',0,0,a);
+    // Rays follow the sun; the electrical contacts carry power from the fixed base to the battery.
+    const light=(m.shade?.35:1)*(1-sunset);
+    if(m.power>.12&&light>.05)for(const spot of [-.78,0,.78]){
+      const dx=Math.sin(m.orbit),dy=Math.cos(m.orbit);
+      const px=spot*Math.cos(a)-.15*Math.sin(a),py=cy+spot*Math.sin(a)+.15*Math.cos(a);
+      const u=m.reducedMotion?.5:(m.clock*.88+(spot+1)*.27)%1;
+      const distance=1.72*(1-u)-.42,tail=Math.max(0,distance),head=Math.min(1.30,distance+.42);
+      if(head>tail+.002)p.beam([px+dx*tail,py+dy*tail,.32],[px+dx*head,py+dy*head,.32],
+        .045+.042*light,m.shade?'#ded8ad':'#f5c954');
+    }
+    const cable=[[.31,.23,.73],[.89,.23,1.34],[1.66,.23,1.34],[2.45,.23,1.34]];
+    for(let i=0;i<3;i++)p.beam(cable[i],cable[i+1],.102,'#606862');
+    const finishRate=.72*m.power*.55;
+    const drain=m.ended?finishRate*shutdown+(3-finishRate)*shutdown*shutdown:0;
+    if(m.power>.12)for(let i=0;i<3;i++){
+      const position=i+(m.reducedMotion?.5:currentPhase)+drain;
+      if(position>=3)continue;
+      const section=Math.floor(position),f=position-section,from=cable[section],to=cable[section+1];
+      p.ball(from[0]+(to[0]-from[0])*f,.27,from[2]+(to[2]-from[2])*f,.17,.15,.17,'#ffce47');
+    }
     p.box(3,.48,1.1,1.24,.95,.7,'#465961');for(let i=0;i<8;i++)p.box(2.48+i*.145,.5,1.47,.105,.51,.045,(i+1)*m.goal/8<=m.charge?'#91d6a0':'#647980');
+    // The full-charge cutout visibly opens the contacts at the top of the pack.
+    for(const tx of [2.72,3.23])p.drum(tx,1.02,1.1,.15,.14,.15,'#bd9b63');
+    const cut=m.won?shutdown*1.04:0;
+    p.beam([2.72,1.13,1.1],[2.72+.51*Math.cos(cut),1.13+.51*Math.sin(cut),1.1],.11,m.won?'#dabe75':'#76988f');
     p.tree(-3.4,-1.35,.82);
   };return m;
 }
 function fireflies(level){
-  const keys=['left','up','right','down'],labels=['Left','Upper','Right','Lower'];
+  const keys=['left','up','right','down'],labels=['Left','Top','Right','Bottom'];
   const loc=[[-2.25,0],[0,-1.53],[2.25,0],[0,1.55]];
   const wiring=[[2,1,0,3],[1,2,0,3],[3,2,0,1]][level].slice();
   const budget=[Infinity,3,4][level],m=round(4,'verified');
   let selected=-1,swaps=0,probe=0,timer=0,firstFault=null,failedProbe=null;
+  const terminals=[[-.69,0],[0,-.53],[.69,0],[0,.53]];
+  const tested=Array(4).fill(null);
+  const motions=Array(4).fill(null);
+  let signals=[],beacon=0;
+  function plug(i){
+    const [x,z]=terminals[wiring[i]],motion=motions[i];
+    const y=.57+(selected===i?.19:0);
+    if(!motion||m.reducedMotion)return [x,y,z];
+    const {from,time,arc,duration}=motion,t=Math.min(1,time/duration),u=t*t*(3-2*t);
+    return [from[0]+(x-from[0])*u,from[1]+(y-from[1])*u+arc*Math.sin(Math.PI*u),from[2]+(z-from[2])*u];
+  }
+  const movePlug=(i,arc=0)=>{motions[i]=m.reducedMotion?null:{from:plug(i),time:0,arc,duration:arc?.39:.18};};
+  const flash=()=>{if(!m.reducedMotion)signals.push({id:m.cursor,time:0});};
+  m.settle=dt=>{
+    for(const signal of signals)signal.time+=dt;
+    signals=m.reducedMotion?[]:signals.filter(s=>s.time<.52);
+    if(m.won)beacon=m.reducedMotion?1:Math.min(1,beacon+dt/.32);
+    motions.forEach((motion,i)=>{if(motion){motion.time+=dt;if(m.reducedMotion||motion.time>=motion.duration)motions[i]=null;}});
+  };
   Object.assign(m,{phase:'bench',cursor:0,objective:'Reconnect the sensor leads so every flash reaches its own channel.'+
     (level?' You have '+budget+' swaps.':''),notice:'Flash a sensor to trace its wire. Select two plugs to exchange their connections.'});
   function record(){
@@ -933,55 +1512,86 @@ function fireflies(level){
     if(m.phase!=='bench')return;
     const id=keys.indexOf(k);
     if(id>=0){
-      m.cursor=id;record();
+      m.cursor=id;flash();record();
       m.notice=selected<0?'Probe active. '+(wiring[id]===id?'This lead reaches its own channel.':'This lead reaches the wrong channel.'):
         labels[selected]+' plug held. Choose the second plug to exchange.';
       return;
     }
     if(k==='act'){
       if(swaps>=budget){m.notice='All swaps used. Run the sweep to check your patch.';return;}
-      if(selected<0){selected=m.cursor;m.notice=labels[selected]+' plug held. Probe another sensor, then press Swap plug again.';return;}
-      if(selected===m.cursor){selected=-1;m.notice='Plug released.';return;}
+      if(selected<0){movePlug(m.cursor);selected=m.cursor;flash();m.notice=labels[selected]+' plug held. Probe another sensor, then press Swap plug again.';return;}
+      if(selected===m.cursor){movePlug(selected);selected=-1;m.notice='Plug released.';return;}
+      movePlug(selected,.39);movePlug(m.cursor,.39);
       [wiring[selected],wiring[m.cursor]]=[wiring[m.cursor],wiring[selected]];
+      flash();tested.fill(null);
       swaps++;selected=-1;m.score=0;record();
       m.notice='Plugs exchanged. '+(level?(budget-swaps)+' swaps left. ':'')+'Run a sweep to verify the wiring.';
-      if(swaps===budget&&wiring.some((v,i)=>v!==i)){m.end(false,'The patch budget is spent and some leads are still crossed. Probe both ends before a swap.');}
+      if(swaps===budget&&wiring.some((v,i)=>v!==i)){
+        wiring.forEach((v,i)=>tested[i]=v===i);m.settleFor=.5;
+        m.end(false,'The patch budget is spent and some leads are still crossed. Probe both ends before a swap.');
+      }
       return;
     }
     if(k==='test'){
-      selected=-1;m.phase='sweep';m.cursor=0;probe=0;timer=0;m.score=0;failedProbe=null;m.notice='Checking all four signal paths…';
+      if(selected>=0)movePlug(selected);
+      selected=-1;m.phase='sweep';m.cursor=0;probe=0;timer=0;m.score=0;flash();tested.fill(null);failedProbe=null;m.notice='Checking all four signal paths…';
     }
   };
   m.step=dt=>{
+    m.settle(dt);
     if(m.phase!=='sweep')return;
     timer+=dt;if(timer<.48)return;
     timer-=.48;
-    if(wiring[probe]===probe)m.score++;else if(failedProbe===null)failedProbe=probe;
-    if(++probe<4){m.cursor=probe;return;}
+    tested[probe]=wiring[probe]===probe;
+    if(tested[probe])m.score++;else if(failedProbe===null)failedProbe=probe;
+    if(++probe<4){m.cursor=probe;flash();return;}
     m.phase='bench';
     if(m.score===4){
       const [id,channel]=firstFault;
       m.takeaway='The '+labels[id].toLowerCase()+' flash originally reached the '+labels[channel].toLowerCase()+' channel. After '+swaps+(swaps===1?' plug swap':' plug swaps')+', all four inputs passed the sweep.';
-      m.end(true,'All four sensors now reach their own recorder channels.');
+      m.settleFor=.32;m.end(true,'All four sensors now reach their own recorder channels.');
     }else{
-      m.cursor=failedProbe;record();
+      m.cursor=failedProbe;flash();record();
       m.notice=m.score+' of 4 passed. The '+labels[m.cursor].toLowerCase()+' flash reached the '+labels[wiring[m.cursor]].toLowerCase()+' channel.';
     }
   };
-  m.read=()=>['Flashed sensor',labels[m.cursor], 'Recorder channel',labels[wiring[m.cursor]]];
+  m.progressLabel=()=>tested.every(v=>v===null)?'4 wires to check':tested.filter(Boolean).length+' of 4 wires matched';
+  m.read=()=>['Firefly that blinked',labels[m.cursor], 'Plug that lit up',labels[wiring[m.cursor]]];
   m.draw=p=>{
     p.base(8,6.2,'#668f7a','#5d746d');
-    const terminals=[[-.48,0],[0,-.39],[.48,0],[0,.39]];
-    p.box(0,.21,0,1.42,.39,1.21,'#394b50');
+    p.box(0,.21,0,1.84,.39,1.52,'#394b50');
+    if(m.won&&beacon>.002){
+      p.drum(0,.4+.28*beacon,0,.18,.56*beacon,.18,'#879a90');
+      p.ball(0,.4+.57*beacon,0,.38*beacon,.35*beacon,.38*beacon,'#97d8ac');
+    }
     loc.forEach(([x,z],i)=>{
-      const [tx,tz]=terminals[wiring[i]],bend=[x*.62,.19,z*.62],active=i===m.cursor;
+      const end=plug(i),start=[x,.26,z],bend=[x*.55,.22,z*.55],active=i===m.cursor;
       const wire=active?'#f3cf6b':'#364d4f';
-      p.beam([x,.22,z],bend,.07,wire);p.beam(bend,[tx,.46,tz],.07,wire);
+      p.beam(start,bend,.085,wire);p.beam(bend,end,.085,wire);
+      p.drum(...end,.19,.18,.19,i===selected?'#83cfcf':'#c3ab86');
+      for(const s of signals)if(s.id===i&&s.time<.42){
+        const progress=s.time/.42;
+        const f=progress<.5?progress*2:progress*2-1,a=progress<.5?start:bend,b=progress<.5?bend:end;
+        p.ball(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f+.11,a[2]+(b[2]-a[2])*f,.26,.24,.26,'#ffdf69');
+      }
     });
-    terminals.forEach(([x,z],i)=>p.drum(x,.48,z,.24,.13,.24,i===wiring[m.cursor]?'#a0dcdf':'#829593'));
+    terminals.forEach(([x,z],i)=>{
+      const lead=wiring.indexOf(i),recent=signals.filter(s=>s.id===lead);
+      const signal=recent.some(s=>s.time>.36)||(lead===m.cursor&&!recent.length);
+      const result=tested[lead];
+      const color=result===null?(signal?'#b1e1d8':'#83999a'):result?'#76cca4':'#e08759';
+      p.drum(x,.45,z,.4,.12,.4,color);
+      if(signal||result!==null)p.ring(x,.49,z,.55,.55,.38,color,-Math.PI/2);
+    });
     loc.forEach(([x,z],i)=>{const lit=i===m.cursor,c=lit?'#ffdc6a':'#8fb590';
       p.drum(x,.16,z,1.27,.29,1.27,'#947b60');p.drum(x,.34,z,1.12,.11,1.12,'#c4a777');
-      p.ball(x,.78,z,.53,.62,.53,c);p.ball(x-.24,.9,z-.035,.41,.13,.29,'#d6e6cf');p.ball(x+.24,.9,z-.035,.41,.13,.29,'#d6e6cf');
+      let lift=0,flap=0;
+      for(const s of signals)if(s.id===i&&s.time<.42){
+        const a=Math.PI*s.time/.42;lift=Math.max(lift,.25*Math.sin(a));flap+=Math.sin(a*4)*Math.sin(a);
+      }
+      flap=clip(flap,-1,1);
+      p.ball(x,.78+lift,z,.53,.62,.53,c);
+      for(const side of [-1,1])p.ball(x+side*.27,.9+lift+.08*flap,z-.035,.44,.13,.29,'#d6e6cf',0,0,side*flap*.66);
       if(lit)p.ring(x,.46,z,1.44,1.44,.6,palette.gold,-Math.PI/2);
       if(selected===i)p.ring(x,.24,z,1.73,1.73,.6,'#9ae2e3',-Math.PI/2);
     });
@@ -994,50 +1604,91 @@ function warehouse(level){
     ['.....','.o.o.','.C...','..RC.','.X...'],
     ['....o','.X.C.','.C.X.','.o.R.','.....']
   ];
-  const cells=maps[level].join(''),pads=[],walls=new Set(),crates=new Set();
-  [...cells].forEach((v,i)=>{if(v==='o')pads.push(i);if(v==='X')walls.add(i);if(v==='C')crates.add(i);});
+  const cells=maps[level].join(''),pads=[],walls=new Set();
+  let crates=[];
+  [...cells].forEach((v,i)=>{if(v==='o')pads.push(i);if(v==='X')walls.add(i);if(v==='C')crates.push(i);});
   const m=round(pads.length,'pads');
   const range=[null,14,30][level];
   Object.assign(m,{rover:cells.indexOf('R'),moves:0,pushes:0,history:[]});
+  const cellX=id=>(id%5-2)*1.43,cellZ=id=>(Math.floor(id/5)-2)*1.43;
+  const poses=[m.rover,...crates].map(id=>({x:cellX(id),z:cellZ(id)}));
+  const clamps=pads.map(()=>0);
+  const driveTime=.17,route=[];
+  let driveClock=0,pace=1;
+  m.step=m.settle=dt=>{
+    let budget=m.reducedMotion?route.length*driveTime:dt*pace;
+    while(route.length&&budget>0){
+      const leg=route[0],step=Math.min(budget,driveTime-driveClock);
+      driveClock+=step;budget-=step;
+      const t=driveClock/driveTime,s=t*t*(3-2*t);
+      poses.forEach((pose,i)=>{
+        pose.x=cellX(leg.from[i])+(cellX(leg.to[i])-cellX(leg.from[i]))*s;
+        pose.z=cellZ(leg.from[i])+(cellZ(leg.to[i])-cellZ(leg.from[i]))*s;
+      });
+      if(driveClock<driveTime)break;
+      driveClock=0;route.shift();
+    }
+    if(!route.length)pace=1;
+    pads.forEach((id,i)=>{
+      const seated=Number(poses.some((p,j)=>j>0&&Math.hypot(p.x-cellX(id),p.z-cellZ(id))<.07));
+      clamps[i]=m.reducedMotion?seated:clamps[i]+clip(seated-clamps[i],-dt*6,dt*6);
+    });
+  };
   m.objective=range?'Deliver both crates in '+range+' moves or fewer.':'Push the crate onto the gold pad.';
   const open=(id,d)=>{const [dx,dz]=directions[d],x=id%5+dx,z=Math.floor(id/5)+dz;
     return x>=0&&x<5&&z>=0&&z<5&&!walls.has(z*5+x)?z*5+x:-1;};
   m.input=k=>{
-    if(k==='act'){const old=m.history.pop();if(!old){m.notice='No moves to undo.';return;}
-      m.rover=old.pos;m.pushes=old.pushes;crates.clear();old.boxes.forEach(v=>crates.add(v));m.moves--;m.notice='Move undone.';}
+    if(m.ended)return;
+    const from=[m.rover,...crates];
+    if(k==='act'){const old=m.history.pop();if(!old){m.notice='Make a move before trying Undo.';return;}
+      m.rover=old.pos;m.pushes=old.pushes;crates=old.boxes;m.moves--;m.notice='One move back. Try a different path.';}
     else{
       const d=dirIndex(k);if(d<0)return;const next=open(m.rover,d);
-      if(next<0){m.notice='No path that way.';return;}
-      const push=crates.has(next),beyond=push?open(next,d):-1;
-      if(push&&(beyond<0||crates.has(beyond))){m.notice='That crate is blocked. Try another side or undo.';return;}
-      if(range&&m.moves>=range){m.notice='Drive range spent. Undo a detour to recover moves.';return;}
+      if(next<0){m.notice='That way is blocked. Try another direction.';return;}
+      const crate=crates.indexOf(next),push=crate>=0,beyond=push?open(next,d):-1;
+      if(push&&(beyond<0||crates.includes(beyond))){m.notice='That crate is blocked. Try another side or undo.';return;}
+      if(range&&m.moves>=range){m.notice='Out of moves. Undo a step and try a shorter path.';return;}
       m.history.push({pos:m.rover,boxes:[...crates],pushes:m.pushes});
-      if(push){crates.delete(next);crates.add(beyond);m.pushes++;}
-      m.rover=next;m.moves++;m.notice=push?'Crate pushed.':'';
+      if(push){crates[crate]=beyond;m.pushes++;}
+      m.rover=next;m.moves++;m.notice=push?'Your rover pushed the crate one square.':'';
       if(push&&!pads.includes(beyond)){
         const blockedAcross=open(beyond,1)<0||open(beyond,3)<0;
         const blockedAlong=open(beyond,0)<0||open(beyond,2)<0;
         if(blockedAcross&&blockedAlong)m.notice='That crate is stuck in a corner. Undo the push.';
       }
     }
-    m.score=pads.filter(id=>crates.has(id)).length;if(m.score===m.goal){
-      m.visualX=(m.rover%5-2)*1.43;m.visualZ=(Math.floor(m.rover/5)-2)*1.43;
+    // Follow each accepted square, even when rapid steering turns a corner before a push finishes.
+    route.push({from,to:[m.rover,...crates]});
+    pace=Math.max(pace,(route.length*driveTime-driveClock)/.32);
+    if(m.reducedMotion)m.settle(driveTime);
+    m.score=pads.filter(id=>crates.includes(id)).length;if(m.score===m.goal){
+      m.settleFor=.50;
       m.takeaway='Your route used '+m.pushes+' moves to push cargo and '+(m.moves-m.pushes)+' just to position the rover behind it.';
       m.end(true,'Every crate is on a delivery pad!');
     }
   };
-  m.visualX=(m.rover%5-2)*1.43;m.visualZ=(Math.floor(m.rover/5)-2)*1.43;
-  m.step=dt=>{const f=1-Math.exp(-19*dt);m.visualX+=((m.rover%5-2)*1.43-m.visualX)*f;m.visualZ+=((Math.floor(m.rover/5)-2)*1.43-m.visualZ)*f;};
-  m.read=()=>['Drive moves',m.moves+(range?' / '+range:''),'Cargo pushes',String(m.pushes)];
+  m.read=()=>['Moves used',m.moves+(range?' / '+range:''),'Crate pushes',String(m.pushes)];
   m.draw=p=>{
     p.base(7.6,7.6,'#a3b7ac','#758c87');
     for(let i=0;i<25;i++){const x=(i%5-2)*1.43,z=(Math.floor(i/5)-2)*1.43;
       p.box(x,.065,z,1.37,.13,1.37,(i%2)?'#cad6c4':'#d6dfce');
       if(walls.has(i)){p.box(x,.56,z,1.22,1,1.18,'#799297');p.box(x,1.08,z,1.28,.13,1.25,'#526f7e');}
-      if(pads.includes(i)){p.drum(x,.157,z,1.13,.06,1.13,palette.gold);p.ring(x,.197,z,.83,.83,.35,'#916d39',-Math.PI/2);}
-      if(crates.has(i))p.crate(x,.2,z,.88,pads.includes(i)?'#86b797':'#d79760');
-      if(m.rover===i){const x=m.visualX,z=m.visualZ;p.kart(x,.14,z,'#66acb7');p.beam([x+.26,.68,z+.24],[x+.26,1.02,z+.24],.045,palette.ink);p.ball(x+.26,1.06,z+.24,.14,.14,.14,palette.gold);}
+      const pad=pads.indexOf(i);
+      if(pad>=0){
+        p.drum(x,.157,z,1.13,.06,1.13,palette.gold);p.ring(x,.197,z,.83,.83,.35,'#916d39',-Math.PI/2);
+        const lock=clamps[pad];
+        for(const side of [-1,1]){
+          const jaw=x+side*(.64-.15*lock);
+          p.box(jaw,.21+.17*lock,z,.13,.12+.34*lock,.56,lock>.95?'#397c65':'#667575');
+        }
+      }
     }
+    crates.forEach((id,i)=>{
+      const {x,z}=poses[i+1],docked=pads.some(pad=>Math.hypot(x-cellX(pad),z-cellZ(pad))<.07);
+      p.crate(x,.2,z,.88,docked?'#86b797':'#d79760');
+    });
+    const {x,z}=poses[0];
+    p.kart(x,.14,z,'#66acb7');p.beam([x+.26,.68,z+.24],[x+.26,1.02,z+.24],.045,palette.ink);p.ball(x+.26,1.06,z+.24,.14,.14,.14,palette.gold);
   };return m;
 }
 function circuit(level){
@@ -1046,27 +1697,69 @@ function circuit(level){
     .filter(([x,z])=>x>=0&&x<3&&z>=0&&z<3).map(([x,z])=>z*3+x)];
   const flip=id=>linked(id).forEach(i=>lights[i]=!lights[i]);
   [[4,0],[2,7,3],[0,2,4,6,7]][level].forEach(flip);
+  const visible=lights.slice(),contacts=lights.map(Number);
   Object.assign(m,{cursor:4,moves:0,score:lights.filter(Boolean).length});
+  let pulses=[];
+  const travel=.32,cycle=.46;
+  m.animating=false;
+  m.step=m.settle=dt=>{
+    if(!pulses.length)return;
+    if(m.reducedMotion){
+      lights.forEach((lit,i)=>{visible[i]=lit;contacts[i]=Number(lit);});
+      pulses=[];m.animating=false;return;
+    }
+    const moveContacts=seconds=>contacts.forEach((v,i)=>{contacts[i]+=clip(Number(visible[i])-v,-seconds*10,seconds*10);});
+    let elapsed=0;
+    // Signals were launched in order. Apply each arrival at its own instant inside this step.
+    for(const pulse of pulses){
+      if(pulse.time<travel&&pulse.time+dt>=travel){
+        const arrival=travel-pulse.time;
+        moveContacts(arrival-elapsed);elapsed=arrival;
+        for(const i of pulse.outputs)if(i!==pulse.from)visible[i]=!visible[i];
+      }
+      pulse.time+=dt;
+    }
+    moveContacts(dt-elapsed);
+    pulses=pulses.filter(p=>p.time<cycle);m.animating=pulses.length>0;
+  };
   m.objective=limit?'Light all nine lamps in '+limit+' switch presses or fewer.':'Flip the linked lamps until all nine are lit.';
   m.input=k=>{
+    if(m.ended)return;
     const d=dirIndex(k);if(d>=0){m.cursor=clip(m.cursor%3+directions[d][0],0,2)+3*clip(Math.floor(m.cursor/3)+directions[d][1],0,2);return;}
     if(k!=='act')return;
-    linked(m.cursor).forEach(i=>hits[i]++);flip(m.cursor);m.moves++;m.score=lights.filter(Boolean).length;m.notice=m.score+' lamps lit.';
+    const outputs=linked(m.cursor);
+    outputs.forEach(i=>hits[i]++);flip(m.cursor);m.moves++;m.score=lights.filter(Boolean).length;m.notice=m.score+' lamps lit.';
+    if(!m.reducedMotion){visible[m.cursor]=!visible[m.cursor];pulses.push({from:m.cursor,outputs,time:0});m.animating=true;}
+    else{pulses=[];m.animating=false;lights.forEach((lit,i)=>{visible[i]=lit;contacts[i]=Number(lit);});}
     if(m.score===9){
       m.takeaway='Your '+m.moves+' switch presses flipped '+hits.reduce((a,b)=>a+b,0)+' lamp states because each switch controls several outputs.';
       m.end(true,'All nine lamps are shining!');
     }else if(limit&&m.moves>=limit)m.end(false,'Switch budget spent. The gold outlines show every lamp a switch flips.');
+    if(m.ended&&pulses.length)m.settleFor=cycle;
   };
-  m.read=()=>['Switches used',m.moves+(limit?' / '+limit:''),'Selected switch',linked(m.cursor).length+' outputs'];
+  m.progressLabel=()=>m.score+' of 9 lamps on';
+  m.read=()=>['Switch presses',m.moves+(limit?' of '+limit:''),'This switch flips',linked(m.cursor).length+' lamps'];
   m.draw=p=>{
     p.base(6.8,6.8,'#537c79','#476961');
     for(let i=0;i<9;i++){
       const x=(i%3-1)*1.95,z=(Math.floor(i/3)-1)*1.95;
       if(i%3!==2)p.box(x+.98,.055,z,1.95,.06,.09,'#d8b981');
       if(i<6)p.box(x,.055,z+.98,.09,.06,1.95,'#d8b981');
-      p.box(x,.14,z,1.38,.24,1.38,i===m.cursor?'#ffc563':'#839c91');p.drum(x,.38,z,.69,.27,.69,'#53636d');
-      p.ball(x,.81,z,.77,.86,.77,lights[i]?'#ffda72':'#879ba0');
-      if(lights[i])p.ring(x,.28,z,1.08,1.08,.5,'#f3d793',-Math.PI/2);
+      let pressed=0;
+      for(const pulse of pulses)if(pulse.from===i&&pulse.time<.22)pressed=Math.max(pressed,.12*Math.sin(Math.PI*pulse.time/.22));
+      const lit=visible[i];
+      p.box(x,.14-pressed*.45,z,1.38,.24,1.38,i===m.cursor?'#ffc563':'#839c91');p.drum(x,.38-pressed,z,.69,.27,.69,'#53636d');
+      // A relay blade closes against the fixed terminal when its lamp is powered.
+      const angle=(1-contacts[i])*.89,rz=z+.51;
+      p.box(x-.42,.31,rz,.16,.16,.17,'#526367');p.box(x+.15,.31,rz,.17,.16,.17,'#526367');
+      p.beam([x-.42,.395,rz],[x-.42+.57*Math.cos(angle),.395+.57*Math.sin(angle),rz],.084,'#bea265');
+      p.ball(x,.81-pressed,z,.77,.86,.77,lit?'#ffda72':'#879ba0');
+      if(lit)p.ring(x,.28-pressed*.5,z,1.08,1.08,.5,'#f3d793',-Math.PI/2);
+      for(const pulse of pulses)if(pulse.from!==i&&pulse.outputs.includes(i)&&pulse.time<travel){
+        const originX=(pulse.from%3-1)*1.95,originZ=(Math.floor(pulse.from/3)-1)*1.95;
+        const f=pulse.time/travel;
+        p.ball(originX+(x-originX)*f,.33,originZ+(z-originZ)*f,.18,.18,.18,'#ffdd76');
+      }
       if(linked(m.cursor).includes(i))p.ring(x,.275,z,1.58,1.58,.24,palette.gold,-Math.PI/2);
     }
   };return m;
@@ -1078,46 +1771,86 @@ function parcelLine(level){
   m.objective='Sort '+order.length+' parcels in '+limit+' chute moves or fewer.';
   m.notice='Choose a bin layout, then start the belt.';
   const bin=lane=>(lane-m.layout+3)%3;
+  let phase=m.layout,layoutStart=phase,layoutEnd=phase,layoutTime=.42;
+  let chute=1,chuteStart=1,chuteTime=.18,drop=null,beltOffset=0;
+  const counts=[0,0,0],dropTime=.48;
+  m.settle=dt=>{
+    layoutTime=m.reducedMotion?.42:Math.min(.42,layoutTime+dt);
+    const r=layoutTime/.42;
+    phase=layoutStart+(layoutEnd-layoutStart)*r*r*(3-2*r);
+    // Keep the guide under the parcel until it leaves the mouth of the chute.
+    const freeTime=drop?Math.max(0,dt-Math.max(0,.33-drop.time)):dt;
+    chuteTime=m.reducedMotion?.18:Math.min(.18,chuteTime+freeTime);
+    const u=chuteTime/.18;
+    chute=chuteStart+(m.lane-chuteStart)*u*u*(3-2*u);
+    if(drop){drop.time+=dt;if(m.reducedMotion||drop.time>=dropTime)drop=null;}
+  };
   m.input=k=>{
     if(k==='left'||k==='right'){
       const lane=clip(m.lane+(k==='left'?-1:1),0,2);
       if(m.running)m.travel+=Math.abs(lane-m.lane);
-      m.lane=lane;
+      if(lane!==m.lane){m.lane=lane;chuteStart=chute;chuteTime=0;}
     }
     if(k==='act'){
       if(m.running){m.notice='Bins stay fixed during a batch.';return;}
       m.layout=(m.layout+1)%3;m.notice=names[bin(1)]+' now has the middle bin.';
+      layoutStart=phase%3;layoutEnd=layoutStart+(m.layout-layoutStart+3)%3;layoutTime=0;
     }
     if(k==='test'&&!m.running){m.running=true;m.travel=Math.abs(m.lane-1);m.notice='Belt running. Aim at the matching bin.';}
+    if(m.reducedMotion)m.settle(0);
   };
   m.step=dt=>{
+    m.settle(dt);
     if(!m.running||m.ended)return;
-    m.belt=Math.min(1,m.belt+dt*(.79+level*.16));
+    const advance=Math.min(1-m.belt,dt*(.79+level*.16));
+    m.belt+=advance;beltOffset=(beltOffset+advance*2.08)%.41;
     if(m.belt<1)return;
     const item=order[m.index];
-    if(m.travel>limit){m.end(false,'The chute used '+m.travel+' of '+limit+' allowed moves. Put a frequently visited bin in the middle.');return;}
+    if(m.travel>limit){m.settleFor=.42;m.end(false,'The chute used '+m.travel+' of '+limit+' allowed moves. Put a frequently visited bin in the middle.');return;}
     if(bin(m.lane)!==item){m.notice=names[item]+' waiting. Aim at its bin.';return;}
-    m.last=m.lane;m.belt=0;m.index++;m.point(names[item]+' sorted.');
+    if(chuteTime<.18||layoutTime<.42)return;
+    m.last=m.lane;
+    if(!m.reducedMotion)drop={time:0,type:item,slot:counts[item],lane:m.last};
+    counts[item]++;m.belt=0;m.index++;m.point(names[item]+' sorted.');
     if(m.won){
+      m.settleFor=dropTime;
       m.notice='Batch delivered within the travel limit.';
       const adjacent=order.slice(1).filter((item,i)=>item!==order[i]&&(item===bin(1)||order[i]===bin(1))).length;
       m.takeaway='Centering '+names[bin(1)].toLowerCase()+'s put '+adjacent+' of '+(order.length-1)+' successive deliveries one bay apart, and your chute traveled '+m.travel+' bays in total.';
     }
   };
-  m.read=()=>m.running?['At the chute',m.won?'Batch complete':names[order[m.index]],'Chute travel',m.travel+' / '+limit+' moves']:
-    ['Batch order',order.map(i=>icons[i]).join(' '),'Travel allowance',limit+' moves'];
+  m.progressLabel=()=>m.score+' of '+m.goal+' shapes sorted';
+  m.read=()=>m.running?['Next shape',m.won?'All sorted':names[order[m.index]],'Moves used',m.travel+' of '+limit]:
+    ['Shape order',order.map(i=>icons[i]).join(' '),'Moves allowed',String(limit)];
   const shape=(p,n,x,y,z,s)=>{const fn=['box','ball','cone'][n];p[fn](x,y,z,s,s,s,colors[n]);};
   m.draw=(p,t)=>{
-    p.base(8.3,7,'#c1c9b4','#889a8b');
+    p.base(8.3,8.25,'#c1c9b4','#889a8b');
     p.box(0,.54,-1.2,1.47,.55,4.1,'#4b6670');
-    for(let i=0;i<10;i++)p.box(0,.84,-3.2+(i*.42+m.belt*.9)%4.1,1.37,.045,.08,'#849ba0');
-    const x=(m.lane-1)*2.4;p.beam([0,.68,.85],[x,.4,2.05],.48,'#d6ab6a');
-    for(let i=0;i<3;i++){const bx=(i-1)*2.4;
-      p.box(bx,.25,2.55,1.72,.38,1.45,i===m.lane?'#ffc75d':'#959d8c');
-      p.box(bx,.46,2.55,1.46,.05,1.18,'#677777');shape(p,bin(i),bx,.78,2.83,.57);}
+    for(let i=0;i<10;i++)p.box(0,.84,-3.2+i*.41+beltOffset,1.37,.045,.08,'#849ba0');
+    const x=(chute-1)*2.4;
+    p.beam([0,.68,.85],[x,.4,2.05],.48,'#d6ab6a');
+    p.box(0,.13,2.47,6.78,.12,.21,'#778584');
+    const pocket=n=>[(n%2-.5)*.52,-.22+Math.floor(n/2)*.43];
+    for(let type=0;type<3;type++){
+      const slot=(type+phase)%3,back=clip(slot-2,0,1);
+      // Two bins slide along the front rail; the last loops around to the first bay.
+      const bx=(slot<=2?slot-1:1-2*back)*2.4,bz=2.46+Math.sin(Math.PI*back)*1.05;
+      p.box(bx,.25,bz,1.72,.38,1.20,Math.abs(bx-x)<.4?'#ffc75d':'#959d8c');
+      p.box(bx,.46,bz,1.46,.05,1.07,'#677777');
+      p.box(bx,.57,bz-.5,.14,.25,.12,'#556b6b');
+      shape(p,type,bx,.88,bz-.5,.52);
+      const seated=counts[type]-(drop?.type===type?1:0);
+      for(let n=0;n<seated;n++){
+        const [dx,dz]=pocket(n);shape(p,type,bx+dx,.67,bz+dz,.38);
+      }
+    }
     if(m.index<order.length)shape(p,order[m.index],0,1.19,-1.25+m.belt*2.08,.67);
     if(m.index+1<order.length)shape(p,order[m.index+1],0,1.19,-3.33+m.belt*2.08,.67);
-    if(m.index&&m.belt<.42){const f=m.ended?1:m.belt/.42;shape(p,order[m.index-1],(m.last-1)*2.4*f,.9-.35*f,.83+1.42*f,.55);}
+    if(drop){
+      const u=clip(drop.time/dropTime,0,1),f=u*u*(3-2*u),[dx,dz]=pocket(drop.slot);
+      const bx=(drop.lane-1)*2.4+dx,bz=2.46+dz;
+      shape(p,drop.type,bx*f,1.19-.52*f+.14*Math.sin(Math.PI*u),.83+(bz-.83)*f,.67-.29*f);
+    }
   };return m;
 }
 function balance(level){
@@ -1128,32 +1861,79 @@ function balance(level){
     [[[3,1],[1,3]],[[2,1],[2,3]],[[3,2],[2,3]]]
   ][level];
   Object.assign(m,{slot:1,weight:1,tilt:0});
+  let sled=1,matched=null;
+  const onBeam=[1,0,0];
   m.objective=level===2?'Counterbalance both loads with a single stack.':'Find a counterweight for each of the three loads.';
   const loads=()=>tasks[Math.min(m.score,2)];
   const target=()=>loads().reduce((sum,[force,arm])=>sum+force*arm,0);
-  const leftLabel=()=>loads().map(([force,arm])=>force+' × '+arm).join(' + ');
+  const stackLabel=(count,mark)=>count+' at mark '+mark;
+  const stacks=new Map(tasks.map(set=>[set,set.flatMap(([mass,arm])=>Array.from({length:mass},(_,i)=>[arm,i]))]));
+  const discCount=Math.max(...Array.from(stacks.values(),set=>set.length));
+  const rackX=i=>-3.85+i*.73;
+  const coinPose=(stack,i)=>{
+    if(!stack)return [rackX(i),.37,-1.45,0];
+    const [arm,n]=stack,x=-arm*.88,h=.30+n*.35,a=m.tilt;
+    return [x*Math.cos(a)-h*Math.sin(a),1.5+x*Math.sin(a)+h*Math.cos(a),0,a];
+  };
+  let shown=loads(),transfer=1;
+  let leftDiscs=Array.from({length:discCount},(_,i)=>coinPose(stacks.get(shown)[i],i)),origins=leftDiscs;
   m.input=k=>{
+    if(m.ended)return;
+    matched=null;
     if(k==='left'||k==='right')m.slot=clip(m.slot+(k==='left'?-1:1),1,4);
     if(k==='up'||k==='down')m.weight=clip(m.weight+(k==='up'?1:-1),1,3);
     if(k==='act'){
       const torque=m.slot*m.weight;
       if(torque===target()){
-        const left=leftLabel();m.tilt=0;m.point('The beam balances.');
-        if(m.won)m.takeaway='Your '+m.weight+' N load at '+m.slot+' m matched the left side ('+left+'), giving '+torque+' N·m of torque on each side.';
+        if(!m.reducedMotion)matched={loads:loads(),slot:m.slot,weight:m.weight,time:.55};
+        m.point('The beam balances.');
+        if(m.won){
+          m.takeaway='Moving the orange weights to mark '+m.slot+' balanced both sides.';
+          m.settleFor=.48;
+        }
         else{m.slot=1;m.weight=1;}
       }
-      else m.notice=torque<target()?'Left side dips. Add a weight or move it farther out.':'Right side dips. Remove a weight or slide it inward.';
+      else m.notice=torque<target()?'Left side dips. Slide the orange stack out or add weight.':'Right side dips. Slide the orange stack in or remove weight.';
     }
   };
-  m.step=dt=>{const a=m.ended?0:clip((target()-m.slot*m.weight)*.043,-.24,.24);m.tilt+=(a-m.tilt)*(1-Math.exp(-6*dt));};
-  m.read=()=>['Left · N × m',leftLabel(),'Right · N × m',m.weight+' × '+m.slot];
+  m.step=m.settle=dt=>{
+    if(matched){matched.time-=dt;if(m.reducedMotion||matched.time<=0)matched=null;}
+    const mark=matched?.slot??m.slot,weight=matched?.weight??m.weight;
+    sled+=clip(mark-sled,-9*dt,9*dt);
+    for(let i=0;i<onBeam.length;i++)onBeam[i]+=clip(Number(i<weight)-onBeam[i],-3*dt,3*dt);
+    const torque=m.reducedMotion?m.slot*m.weight:sled*onBeam.filter(t=>t>=.99).length;
+    const a=m.ended||matched?0:clip((target()-torque)*.043,-.24,.24);
+    m.tilt=m.reducedMotion?a:m.tilt+(a-m.tilt)*(1-Math.exp(-6*dt));
+    const next=matched?.loads??loads();
+    if(next!==shown){shown=next;origins=leftDiscs;transfer=0;}
+    transfer=m.reducedMotion?1:Math.min(1,transfer+dt*2.2);
+    const progress=transfer*transfer*(3-2*transfer);
+    leftDiscs=Array.from({length:discCount},(_,i)=>{
+      const to=coinPose(stacks.get(shown)[i],i);
+      if(transfer===1)return to;
+      const from=origins[i],lift=Math.min(.55,Math.hypot(to[0]-from[0],to[2]-from[2]))*Math.sin(transfer*Math.PI);
+      return to.map((value,j)=>from[j]+(value-from[j])*progress+(j===1?lift:0));
+    });
+  };
+  m.read=()=>['Blue weights',(matched?.loads??loads()).map(([count,mark])=>stackLabel(count,mark)).join(', '),'Orange weights',stackLabel(matched?.weight??m.weight,matched?.slot??m.slot)];
   m.draw=p=>{
     p.base(9,4.6,'#c6d2b8','#8fa28c');p.cone(0,.75,0,1.65,1.5,1.48,'#68909a');const a=m.tilt;
     const at=(x,h)=>[x*Math.cos(a)-h*Math.sin(a),1.5+x*Math.sin(a)+h*Math.cos(a)];
     p.box(0,1.5,0,8.2,.24,.8,'#b0835e',0,0,a);
     for(let n=-4;n<=4;n++){const [x,y]=at(n*.88,.14);p.box(x,y,0,.052,.025,.77,'#fbe3a6',0,0,a);}
-    const stacks=loads().map(([mass,slot])=>[-slot,mass,'#668ca5']);
-    for(const [mark,num,color] of [...stacks,[m.slot,m.weight,'#d58b66']])for(let i=0;i<num;i++){const [x,y]=at(mark*.88,.3+i*.35);p.drum(x,y,0,.66,.35,.66,color,0,0,a);}
+    p.box(-3.85+.365*(discCount-1),.09,-1.45,discCount*.73+.1,.18,.85,'#818a7d');
+    for(let i=0;i<discCount;i++){
+      const [x,y,z,angle]=m.reducedMotion?coinPose(stacks.get(loads())[i],i):leftDiscs[i];
+      p.drum(x,y,z,.66,.35,.66,'#668ca5',0,0,angle);
+    }
+    const mark=(m.reducedMotion?m.slot:sled)*.88,seat=at(mark,.16);
+    p.box(seat[0],seat[1],0,.8,.08,.79,'#5c7071',0,0,a);
+    p.box(2.75,.095,1.4,2.25,.19,.83,'#777e70');
+    for(let i=0;i<onBeam.length;i++){
+      const home=2.05+i*.70,f=m.reducedMotion?Number(i<m.weight):onBeam[i],end=at(mark,.36+i*.35);
+      p.drum(home,.215,1.4,.57,.05,.57,'#555f58');
+      p.drum(home+(end[0]-home)*f,.40+(end[1]-.40)*f+.8*Math.sin(Math.PI*f),1.4*(1-f),.66,.35,.66,'#d58b66',0,0,a*f);
+    }
     p.drum(0,1.49,.46,.32,.12,.32,'#e4c374',Math.PI/2);
     for(const side of [-1,1])p.box(side*3.68,.13,-1.55,.64,.26,.65,'#b3b596');
   };return m;
@@ -1165,19 +1945,19 @@ function challenge(id,title,group,major,blurb,guide,concept,controls,create,view
 }
 const questGames=[
   challenge('racecar','Boiler Kart',0,'Motorsports Engineering','Find the fastest safe speed for each bend.','Pick a lane before the cones. Hold Brake to reach the posted speed and release to accelerate. Three strikes end the run.','A kart needs grip to change direction. Tighter corners and wet pavement lower the speed the tires can sustain.',{left:'Lane left',right:'Lane right',act:'Brake'},pitLane,{camera:[1.6,8,12],frame:4.7}),
-  challenge('flight','Paper Pilot',0,'Aeronautical and Astronautical Engineering','Test folding wings on a battery-assisted glider.','Steer through the hoops with both wingtips inside. Climbing uses battery power. Gold hoops are narrow.','In this model, extending the wings reduces sink. Tucking them increases roll response and reduces the clearance needed.',{...dpad,act:'Change span'},paperFlight,{camera:[.65,5.7,13],aim:1}),
-  challenge('ferry','Cargo Trim',0,'Mechanical Engineering','Balance a cargo vessel through loading and unloading.','Load crates in queue order. Tap a loaded bay, then another bay to move or swap. Select Sail to test the waterline.','A crate’s turning moment is its mass times its distance from midship. Opposing bow and stern moments hold the deck level.',{left:'Previous bay',right:'Next bay',act:'Load / move',test:'Sail'},ferry,{camera:[1.3,7.9,13],aim:1,frame:3.6,width:5.1}),
+  challenge('flight','Paper Pilot',0,'Aeronautical and Astronautical Engineering','How far can you throw a paper plane?','Draw a crease across one wing, then throw. Try a second fold at the same speed and angle.','Folding more of the wing upward leaves less area exposed in this drag model. Compare the distances at the same launch settings.',{act:'Change fold',left:'Lower angle',right:'Raise angle',down:'Slower',up:'Faster',test:'Throw'},paperFlight,{camera:[1.1,8.2,14],aim:1.15,frame:2.65,width:4.9}),
+  challenge('ferry','Cargo Balance',0,'Mechanical Engineering','Keep the boat steady as you load it.','Tap a spot to load a crate. Tap a crate and another spot to move it. Then tap Sail.','A crate near an end tips the boat more than the same crate near the center.',{left:'Previous spot',right:'Next spot',act:'Load or move',test:'Sail'},ferry,{camera:[1.3,7.9,13],aim:1,frame:3.6,width:5.1}),
   challenge('lander','Moon Landing',0,'Aeronautical and Astronautical Engineering','Cancel drift and soften touchdown on limited fuel.','Steer over the pad and fire the opposite side jet to brake. Hold thrust to slow your descent below 1 m/s.','Thrusters change velocity. In a vacuum, coasting preserves sideways speed and gravity keeps accelerating the lander downward.',{left:'Steer left',right:'Steer right',act:'Thrust'},moonLander,{camera:[1,4.5,13],aim:1.65}),
-  challenge('construction','Steel Frame Challenge',1,'Construction Engineering','Brace the frame so it can take a sideways push.','Tap a bay to cycle its cables. A cable rising right holds a rightward pull. A cable rising left holds a leftward pull. Test your frame.','Temporary bracing keeps an unfinished frame stable. In this model each cable carries one unit of sideways load in tension. Lower floors also carry the loads from above.',{...dpad,act:'Change brace',test:'Load test'},tower,{camera:[1.8,3.7,13],aim:1.65,frame:3.55,width:5.25,levelCount:4}),
-  challenge('bridge','Span Works',1,'Civil Engineering','Fit three spans and load-test their girders.','Line up the deck with the far bearing. Turn the girders to change their depth, then send the cart. A boat needs clearance beneath its crossing.','The same rectangular girder bends less on edge. Longer spans and heavier loads bend it more.',{left:'Shorten',right:'Extend',up:'Turn girders',act:'Test crossing'},bridgeSpan,{camera:[2.5,7,13]}),
-  challenge('train-yard','Boiler Rail Yard',1,'Mechanical Engineering','Route a freight train through its pickup depots.','Turn rails to join both ends. Tiles with levers switch between two routes. Dispatch to see which depots the train visits.','A railway switch chooses a route. A freight route has to reach its pickups as well as its final station.',{...dpad,act:'Change track',test:'Dispatch'},railYard,{camera:[1,11,11],grid:[4,3,1.75,.18]}),
-  challenge('marble','Marble Brake Lab',1,'Mechanical Engineering','Brake a rolling marble inside each gold ring.','Tilt toward the gold ring, then tilt back to slow down. The blue marker estimates where the marble will coast.','Smoother surfaces resist motion less. Earlier braking helps a moving part reach a stop at a controlled speed.',dpad,marble,{camera:[1,10,10]}),
-  challenge('garden','Garden Measures',2,'Agricultural Engineering','Meter water for a garden from a rain tank.','Fill a jug to its rim or pour until a jug is full or empty. Later gardens draw from a limited tank.','Each transfer conserves volume. A jug with a known capacity can measure a dose that neither jug holds when full.',{left:'Left jug',right:'Right jug',act:'Fill',test:'Pour across',down:'Empty'},garden),
-  challenge('water','Creek Cleanup',2,'Environmental and Ecological Engineering','Angle floating booms to catch litter downstream.','Choose a boom and turn it. Release the bottles to see which basket they reach.','Floating barriers guide surface litter into collection baskets. A basket at capacity lets the next bottle escape.',{left:'Previous boom',right:'Next boom',act:'Turn boom',test:'Release bottles'},creek,{camera:[.3,10.5,11],frame:3.8,width:4.9}),
-  challenge('solar','Sun Chaser',2,'Electrical Engineering','Harvest enough energy before the sun goes down.','Tilt the gold pointer toward the sun and watch the watts. Clouds cut output. Later tracker motors draw power when they turn.','A tilted panel intercepts less light as its angle to the sun grows. Stored energy depends on power collected over time and energy spent moving the panel.',{left:'Tilt left',right:'Tilt right'},solarArray,{camera:[.6,4.5,13],aim:1.45}),
-  challenge('fireflies','Firefly Signal Lab',2,'Computer Engineering','Trace crossed signals and patch the recorder.','Flash a sensor and check which channel responds. Use Swap plug on each of two leads to exchange them. Run a sweep to check all four.','A known input makes crossed wires visible. Exchanging two connections changes both signal paths.',{left:'Flash left',up:'Flash upper',right:'Flash right',down:'Flash lower',act:'Swap plug',test:'Run sweep'},fireflies,{camera:[0,9,12]}),
-  challenge('rover','Warehouse Rover',3,'Computer Engineering','Plan a delivery route that fits the rover’s range.','Push each crate onto a gold pad. Undo a move to recover range or free a cornered crate.','Getting behind a load also uses drive range. A delivery plan must include empty travel between pushes.',{...dpad,act:'Undo'},warehouse,{camera:[.7,12,10]}),
-  challenge('circuit','Switch Matrix',3,'Electrical Engineering','Light nine linked outputs on a switch budget.','Flip a switch to toggle every outlined lamp. Light the full board before using up your switches.','Each switch toggles several outputs, like an XOR control signal. Two flips of the same output cancel.',{...dpad,act:'Flip switch'},circuit,{camera:[1.5,10,11],grid:[3,3,1.95,.3]}),
-  challenge('factory','Parcel Junction',3,'Industrial Engineering','Lay out the bins to cut the chute’s travel.','Rotate the bins, start the belt, then aim at each matching shape. Every bay the chute crosses costs one move.','A sorting line visits some pairs of bins more often. Placing those bins next to each other cuts travel per batch.',{left:'Chute left',right:'Chute right',act:'Rotate bins',test:'Start belt'},parcelLine,{camera:[1.6,9,12]}),
-  challenge('balance','Balance Bench',3,'Mechanical Engineering','Counterbalance a beam carrying several loads.','Slide the right load or change its weight, then test the beam. Each mark is one metre from the last.','Each load contributes force times distance from the pivot. Add the turning effects of loads on the same side.',{left:'Slide in',right:'Slide out',up:'Add weight',down:'Remove weight',act:'Test balance'},balance,{camera:[1,5.5,13]})
+  challenge('construction','Steel Frame Challenge',1,'Construction Engineering','Use cables to keep a building steady.','Tap a space to change its cable. Match the slant to the arrows, then test the frame.','A sideways push makes one cable pull tight. The floor below also carries the push from above.',{...dpad,act:'Change cable',test:'Test frame'},tower,{camera:[1.8,3.7,13],aim:1.65,frame:3.55,width:5.25,levelCount:4}),
+  challenge('bridge','Span Works',1,'Civil Engineering','Help a cart cross the bridge using as few braces as possible.','Tap a section to add a brace. Each gold block needs one. Use both slants where you need two.','A slanted brace makes triangles inside the bridge. Triangles help the bridge hold its shape.',{up:'╱ Brace',down:'╲ Brace',left:'Section left',right:'Section right',act:'Add or remove',test:'Test bridge'},bridgeSpan,{camera:[.6,3.8,13],aim:1.45,frame:2.7,width:4.9}),
+  challenge('train-yard','Boiler Rail Yard',1,'Mechanical Engineering','Lay a track to the flag and pick up crates.','Turn the rails until their ends line up. A gold lever can send the train down a different track.','A train follows the joined rails. A switch can send it past a waiting crate.',{...dpad,act:'Turn track',test:'Send train'},railYard,{camera:[.3,9.6,10],frame:3.4,width:4.8,grid:[4,3,1.75,.18]}),
+  challenge('marble','Marble Brake Lab',1,'Mechanical Engineering','Tilt the board and slow the marble inside the gold rings.','Tilt toward the gold ring. Tilt the other way to slow down. The blue dot shows where the marble might stop.','A marble rolls farther on a smoother board. Tilt back early to slow it down.',dpad,marble,{camera:[1,10,10]}),
+  challenge('garden','Garden Measures',2,'Agricultural Engineering','Measure water for the plants.','Fill a jug or pour into the other one. Each mark means one liter.','When one jug fills up, the rest stays in the other jug. The marks show how much.',{left:'Left jug',right:'Right jug',act:'Fill jug',test:'Pour',down:'Empty jug'},garden),
+  challenge('water','Creek Cleanup',2,'Environmental and Ecological Engineering','Guide floating bottles into baskets.','Turn a floating arm. Let the bottles go and see where they drift.','The stream carries bottles forward. A floating arm can send them sideways into a basket.',{left:'Previous arm',right:'Next arm',act:'Turn arm',test:'Let bottles go'},creek,{camera:[.3,10.5,11],frame:3.8,width:4.9}),
+  challenge('solar','Sun Chaser',2,'Electrical Engineering','Fill a battery before sunset.','Point the panel at the sun and watch the battery fill. Turning the panel costs a little charge in later levels.','A panel facing the sun catches more light. The battery fills faster in bright sunlight.',{left:'Tilt left',right:'Tilt right'},solarArray,{camera:[.6,4.5,13],aim:1.45}),
+  challenge('fireflies','Firefly Signal Lab',2,'Computer Engineering','Help each firefly light its own plug.','Make a firefly blink. See which plug lights up. Trade two plugs, then test all four.','Follow one blink to see where its wire goes. Trading two plugs changes where both blinks go.',{left:'Blink left',up:'Blink top',right:'Blink right',down:'Blink bottom',act:'Swap plug',test:'Test all four'},fireflies,{camera:[0,9,12]}),
+  challenge('rover','Warehouse Rover',3,'Computer Engineering','Push crates onto gold pads before your moves run out.','Drive behind each crate to push it. Use Undo if it gets stuck.','Driving to the far side of a crate takes moves too. A shorter path saves them.',{...dpad,act:'Undo'},warehouse,{camera:[.7,12,10]}),
+  challenge('circuit','Light Switch Lab',3,'Electrical Engineering','Turn on all nine lamps.','Press a switch to change the lamps with gold rings. Can you light them all?','One switch can change several lamps. Press it twice and those lamps go back to how they were.',{...dpad,act:'Flip switch'},circuit,{camera:[1.5,10,11],grid:[3,3,1.95,.3]}),
+  challenge('factory','Parcel Junction',3,'Industrial Engineering','Sort each shape into its matching bin.','Move the bins, start the belt, and aim the slide. Each space you move the slide counts as one move.','Shapes that come one after the other are quicker to sort when their bins sit side by side.',{left:'Aim left',right:'Aim right',act:'Move bins',test:'Start belt'},parcelLine,{camera:[1.6,9,12]}),
+  challenge('balance','Balance Bench',3,'Mechanical Engineering','Help the beam sit level by moving its weights.','Slide the orange stack or change how many weights it holds. Test the beam to see which side tips.','A weight tips the beam more when it sits farther from the middle.',{left:'Slide in',right:'Slide out',up:'Add weight',down:'Remove weight',act:'Test balance'},balance,{camera:[1,5.5,13]})
 ];

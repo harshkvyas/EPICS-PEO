@@ -1,0 +1,59 @@
+.paper-fold {
+  color:var(--ink,#171717);
+  font-family:var(--brand-body,Arial,sans-serif);
+  min-width:0;
+}
+.paper-fold header {
+  display:flex;
+  justify-content:space-between;
+  align-items:baseline;
+  gap:10px;
+  margin-bottom:7px;
+}
+#quest .paper-fold h2 {margin:0;font:700 1.1rem/1.2 var(--brand-body,Arial,sans-serif)}
+.paper-fold-direction {
+  font:700 .8rem/1.2 var(--brand-body,Arial,sans-serif);
+  white-space:nowrap;
+}
+.paper-fold-mat {
+  display:grid;
+  place-items:center;
+  padding:13px;
+  background:var(--model-surface,#efede8);
+  border:1px solid #d3cfc4;
+  border-radius:4px;
+}
+.paper-fold-sheet {
+  display:block;
+  box-sizing:content-box;
+  width:min(100%,184px);
+  height:auto;
+  aspect-ratio:5/6;
+  outline:1px solid #c1b8a7;
+  background:#fffdf8;
+  box-shadow:2px 3px 0 #b6ac962e;
+  touch-action:none;
+  cursor:crosshair;
+  user-select:none;
+  -webkit-user-select:none;
+}
+.paper-fold-sheet:focus-visible {outline:3px solid #8e6f3e;outline-offset:2px}
+.paper-fold-sheet path {fill:none;stroke-linecap:round}
+.paper-fold-center {stroke:#8e8577;stroke-width:.9;stroke-dasharray:3 4}
+.paper-fold-creases {stroke:#463d31;stroke-width:2.4;stroke-dasharray:7 3}
+.paper-fold-stroke {stroke:#835c25;stroke-width:3}
+.paper-fold-mirror {stroke:#8e6f3e;stroke-width:2;stroke-dasharray:4 4}
+.paper-fold-ends,.paper-fold-cursor {display:none}
+.paper-fold-ends circle {fill:#835c25;stroke:#fff;stroke-width:1}
+.paper-fold-cursor {fill:#fff;stroke:#252525;stroke-width:2}
+.paper-fold.is-drawing .paper-fold-ends,.paper-fold.is-keyboard .paper-fold-cursor {display:inline}
+.paper-fold.is-drawing .paper-fold-creases {opacity:.35}
+.paper-fold.is-locked .paper-fold-sheet {touch-action:pan-y;cursor:default}
+.paper-fold p {font-size:.85rem;line-height:1.35;min-height:1.35em;margin:7px 0 0}
+.paper-fold .paper-fold-status {min-height:2.7em}
+.paper-fold-keys {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.paper-fold.is-keyboard .paper-fold-keys {position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:normal}
+@media (max-width:680px) {
+  .paper-fold-sheet {width:min(100%,158px)}
+  .paper-fold-mat {padding:10px}
+}

@@ -1,13 +1,17 @@
 (() => {
   'use strict';
   const root=document.querySelector('#quest');
+  const menu=document.querySelector('.eq-menu');
+  menu.hidden=false;
+  menu.onclick=()=>menu.setAttribute('aria-expanded',String(menu.getAttribute('aria-expanded')!=='true'));
   const legacyKey='engineer-quest-3d-v1',levelPrefix='engineer-quest-level:';
-  const replacedGames=new Set(['ferry','water','fireflies','factory']);
+  const replacedGames=new Set(['ferry','water','fireflies','factory','flight','bridge']);
   const progressToken=(id,level)=>id+(replacedGames.has(id)?':design':'')+':'+level;
-  const memory=new Set();
+  const memory=new Set(),guidedGames=new Set();
   const levelsFor=game=>Array.from({length:game.levelCount??3},(_,i)=>i);
   const levelPoints=level=>(level+1)*100;
-  let filter=-1,session=null,lastGame=null,slow=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
+  let filter=-1,session=null,lastGame=null,slow=motionPreference.matches;
   function completed(game){
     const id=game.id,levels=levelsFor(game);
     const wins=new Set(levels.filter(level=>memory.has(progressToken(id,level))));
@@ -29,109 +33,175 @@
     for(const wins of progress.values())for(const level of wins)total+=levelPoints(level);
     return total.toLocaleString('en-US')+' arcade points';
   }
-  function stop(){session?.stop();session=null;}
+  function stop(keepWorld=false){session?.stop(keepWorld);session=null;}
   const text=(el,value)=>{if(el.textContent!==String(value))el.textContent=value;};
-  const image=id=>'assets/arcade/'+id+'.webp?v=design-tests';
+  const image=id=>'assets/arcade/'+id+'.webp?v='+(id==='flight'?'paper-fold':'design-tests');
   function home(focus=false){
     stop();const progress=readProgress();
     const finished=questGames.filter(g=>progress.get(g.id).size===levelsFor(g).length).length;
     const cards=questGames.filter(g=>filter===-1||g.group===filter).map(g=>`
       <a class="eq-card" href="#${g.id}">
         <img src="${image(g.id)}" alt="" width="800" height="460" loading="lazy">
-        <div><span class="eq-field">${gameGroups[g.group]}</span><h3>${g.title}</h3>
-          <p>${g.blurb}</p>${progress.get(g.id).size?'<small>'+progress.get(g.id).size+' / '+levelsFor(g).length+' levels complete</small>':''}
+        <div><h3>${g.title}</h3>${progress.get(g.id).size?'<small>'+progress.get(g.id).size+' / '+levelsFor(g).length+' levels complete</small>':''}
         </div>
       </a>`).join('');
     const filters=['All games',...gameGroups].map((label,i)=>`
       <button data-filter="${i-1}" aria-pressed="${i-1===filter}">${label}</button>`).join('');
     root.innerHTML=`<section class="eq-hub">
-      <header class="eq-feature">
-        <div class="eq-feature-copy">
-          <span class="eq-field">Engineer Quest / Grades K–5</span><h1>Engineering <br>arcade</h1>
-          <p>Test a building frame, route a train, or land on the moon. Pick one of 16 miniature engineering challenges.</p>
-          <a class="eq-primary" href="#construction">Play Steel Frame Challenge <span aria-hidden="true">→</span></a>
-        </div>
-        <a class="eq-feature-art" href="#construction" aria-label="Play Steel Frame Challenge">
-          <img src="${image('construction')}" alt="" width="800" height="460">
-        </a>
-      </header>
-      <div class="eq-library"><div><h2>Choose a game</h2><div class="eq-library-stats"><strong data-arcade-points>${arcadePoints(progress)}</strong><span>${finished} of ${questGames.length} games complete</span></div></div>
+      <div class="eq-library"><div><h1>K–5 Engineering Games</h1><div class="eq-library-stats"><strong data-arcade-points>${arcadePoints(progress)}</strong><span>${finished} of ${questGames.length} games complete</span></div></div>
         <nav class="eq-filter" aria-label="Filter games">${filters}</nav><div class="eq-cards">${cards}</div>
       </div>
     </section>`;
     root.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{filter=Number(b.dataset.filter);home();root.querySelector('[data-filter="'+filter+'"]').focus({preventScroll:true});});
     if(focus){const dest=root.querySelector('.eq-card[href="#'+lastGame+'"]')||root.querySelector('h1');dest.tabIndex=dest.tagName==='A'?0:-1;dest.focus();}
   }
-  function play(game,level){
+  function play(game,level,bowHeavy=false,retryTip=''){
     let wins=completed(game);
     const levels=levelsFor(game);
     level??=levels.find(n=>!wins.has(n))??0;
-    stop();lastGame=game.id;
+    const previous=session?.gameId===game.id?session.world:null;
+    const previousTop=previous?.canvas.getBoundingClientRect().top;
+    stop(Boolean(previous));lastGame=game.id;
     const model=game.create(level),held=new Set(),pointers=new Map(),keyboard=new Set(),taps=new Map();
+    if(bowHeavy){
+      model.reducedMotion=true;
+      for(const bay of [2,3]){model.cursor=bay;model.input('act');}
+      model.step(1);
+    }
+    model.reducedMotion=motionPreference.matches;
+    let settleRemaining=null,resultHold=.22;
     let steer=null;const steeringKeys=new Set();
-    let playing=false,started=false,done=false,elapsed=0,last=0,raf=0,dirty=true,uiTime=0;
-    let lastScore=model.score,lastNotice=model.notice,lastPaint=0,earnedThisRound=false;
+    let playing=false,started=false,done=false,away=false,elapsed=0,last=0,raf=0,dirty=true,uiTime=0;
+    const needsSteering=['racecar','lander','marble','solar','factory'].includes(game.id);
+    const waitingForFocus=()=>away&&needsSteering&&!model.ended;
+    let lastScore=model.score,lastNotice=model.notice,nextPaint=0,earnedThisRound=false;
     const reward=levelPoints(level);
     const levelReward=()=>wins.has(level)?reward+' points earned':'First win earns '+reward+' points';
-    const gestures={
-      racecar:'Tap a lane', flight:'Drag to fly', ferry:'Tap a cargo bay', lander:'Hold to thrust',
-      construction:'Tap a bay to change its brace', bridge:'Tap near the far ledge to size the beam', 'train-yard':'Tap a rail to turn it',
-      marble:'Hold a point to tilt',garden:'Tap a jug to select it', water:'Tap a boom to turn it',
-      solar:'Hold left or right to tilt',fireflies:'Tap a sensor to probe it',rover:'Tap a neighboring tile',
-      circuit:'Tap a lamp',factory:'Tap a bin to aim',balance:'Tap a mark on the right'
-    };
+    const steps=questTutorials[game.id],coach=questCoaches[game.id];
+    let reply=retryTip,replyUntil=5,replyMood='think';
+    let helpStep=0,guiding=!guidedGames.has(game.id);
     const labels={up:'↑',left:'←',down:'↓',right:'→',act:'Space',test:'E'};
-    const buttons=Object.entries(game.controls).map(([k,name])=>`
+    const buttons=Object.entries(game.controls).filter(([k])=>game.id!=='ferry'||k!=='test').map(([k,name])=>`
       <button data-input="${k}"><kbd>${labels[k]}</kbd><b>${name}</b></button>`).join('');
-    const objective=model.objective??(game.id==='garden'?`Measure exactly ${[2,4,5][level]} litres in either jug.`:game.blurb);
+    const objective=coach.goal(level,model);
     root.innerHTML=`<section class="eq-play">
       <header class="eq-play-head"><div><a href="#" class="eq-back">← All games</a><h1 tabindex="-1">${game.title}</h1><p class="eq-objective">${objective}</p><small data-level-points>${levelReward()}</small></div>
-        <div class="eq-class"><span>${gameGroups[game.group]}</span><label><span class="sr-only">Choose a level</span><select data-level>${levels.map(n=>`<option value="${n}" ${n===level?'selected':''}>Level ${n+1} of ${levels.length}${wins.has(n)?' ✓':''}</option>`).join('')}</select></label></div>
+        <div class="eq-class"><label><span class="sr-only">Choose a level</span><select data-level>${levels.map(n=>`<option value="${n}" ${n===level?'selected':''}>Level ${n+1} of ${levels.length}${wins.has(n)?' ✓':''}</option>`).join('')}</select></label></div>
       </header>
       <div class="eq-room"><div class="eq-screen">
+        <div class="eq-visuals">${game.id==='flight'?'<div class="eq-paper-desk"></div>':''}<div class="eq-viewport">
         <div class="eq-hud"><strong data-score></strong><span data-state>Ready</span></div>
         <canvas aria-label="${game.title} playing field" tabindex="0"></canvas>
-        <span class="eq-gesture">${gestures[game.id]}</span><div class="eq-overlay" hidden></div>
+        </div></div>
+        <div class="eq-mentor" id="game-lesson" hidden>
+          <span class="eq-rivet" aria-hidden="true"></span>
+          <div class="eq-speech" role="status" aria-atomic="true"><strong class="eq-speaker">Rivet</strong>
+            <div class="eq-lesson" hidden><p data-help-step></p></div><p class="eq-note" hidden></p>
+          </div><button data-skip>Skip tips</button>
+        </div><div class="eq-overlay" hidden></div>
+        ${game.id==='ferry'?'<div class="eq-dock"><div class="eq-manifest" role="group" aria-label="Cargo bays">'+Array.from({length:4},(_,i)=>'<button data-bay="'+i+'"><small></small><b></b></button>').join('')+'</div><div class="eq-launchbar"><span data-launch-hint></span><button class="eq-primary" data-input="test">Sail</button></div></div>':''}
       </div><aside class="eq-console">
-        <span class="eq-field">${game.major}</span>
         <div class="eq-readings"></div>
-        ${game.id==='ferry'?'<div class="eq-manifest" role="group" aria-label="Cargo bays">'+Array.from({length:4},(_,i)=>'<button data-bay="'+i+'"><small></small><b></b></button>').join('')+'</div>':''}
-        <p class="eq-note" role="status"></p>
-        <button class="eq-primary" data-start>Start round</button>
+        <button class="eq-primary" data-start>Play</button>
+        <button class="eq-help" aria-controls="game-lesson" data-help>Show play tips</button>
         <div class="eq-options"><button data-reset>Restart</button><button data-pace aria-pressed="${slow}">Slow play</button></div>
       </aside></div>
       <div class="eq-inputs" role="group" aria-label="Game controls">${buttons}</div>
-      <details class="eq-idea"><summary>Help &amp; controls</summary><p>${game.guide}</p>
-        <p>${game.concept}</p><a href="${ofeMajorUrl(game.major)}">Explore ${game.major} at Purdue</a></details>
+      ${game.id==='ferry'?'<details class="eq-idea"><summary>Try a tricky load</summary><a href="#ferry/bow-heavy">Put both crates up front</a></details>':''}
     </section>`;
     const q=s=>root.querySelector(s),start=q('[data-start]'),note=q('.eq-note'),overlay=q('.eq-overlay'),inputs=[...root.querySelectorAll('[data-input]')];
-    const world=new QuestWorld(q('canvas'),{...game,...model.view}),canvas=world.canvas;
+    const view={...game,...model.view};
+    if(previous){q('canvas').replaceWith(previous.canvas);previous.game=view;previous.tilt(0,0);previous.resize(true);}
+    const world=previous||new QuestWorld(q('canvas'),view),canvas=world.canvas;
+    const sail=q('.eq-launchbar button'),dock=q('.eq-dock'),launchHint=q('[data-launch-hint]'),controls=q('.eq-inputs');
     const readings=q('.eq-readings'),score=q('[data-score]'),state=q('[data-state]');
     readings.innerHTML='<div><small></small><b></b></div><div><small></small><b></b></div>';
     const values=[...readings.querySelectorAll('small,b')];
     const bays=[...root.querySelectorAll('[data-bay]')];
+    const mentor=q('.eq-mentor'),skip=q('[data-skip]'),lesson=q('.eq-lesson'),hint=q('[data-help-step]'),help=q('[data-help]'),desk=q('.eq-paper-desk');
+    const foldDesk=desk?mountPaperFold(desk,{
+      getLines:()=>model.foldLines(),
+      onFold:(...points)=>{
+        if(done||(started&&!playing)||!model.canFold()||!model.drawFold(...points))return false;
+        if(!started)toggle(true,false);
+        const oldStep=helpStep;advanceGuide('act');dirty=true;update('act',oldStep);return true;
+      }
+    }):null;
+    function displayGuide(){
+      const cue=guiding&&!model.ended&&!model.run&&(!desk||model.canFold())?steps[helpStep]:null;
+      const showReply=Boolean(reply)&&(!cue||elapsed<replyUntil);
+      mentor.hidden=done||(!cue&&!showReply);
+      lesson.hidden=!cue||showReply;note.hidden=!showReply;
+      skip.hidden=!guiding||model.ended;
+      help.hidden=guiding||model.ended;
+      help.setAttribute('aria-expanded',String(Boolean(cue)));
+      const mood=showReply?replyMood:'guide';
+      if(mentor.dataset.mood!==mood)mentor.dataset.mood=mood;
+      if(cue)text(hint,cue.text);
+      if(showReply)text(note,reply);
+      const marked=cue?.keys||[];
+      inputs.forEach(b=>b.classList.toggle('eq-cue-control',marked.includes(b.dataset.input)&&!(desk&&b.dataset.input==='act')));
+      for(const b of bays)b.classList.toggle('eq-cue-control',marked.includes('act')&&b.lastChild.textContent==='Empty');
+      desk?.classList.toggle('eq-fold-cue',marked.includes('act'));
+    }
+    function nextCue(){
+      helpStep++;
+      if(helpStep===steps.length){guiding=false;guidedGames.add(game.id);}
+      displayGuide();
+    }
+    function advanceGuide(key,before){
+      if(!guiding)return;
+      const cue=steps[helpStep];
+      if(cue.keys.includes(key)&&(!cue.accept||cue.accept(model,key,before)))nextCue();
+    }
+    function skipGuide(){
+      guiding=false;reply='';guidedGames.add(game.id);displayGuide();
+    }
+    q('[data-skip]').onclick=()=>{skipGuide();canvas.focus({preventScroll:true});};
+    help.onclick=()=>{guiding=true;reply='';helpStep=0;update();displayGuide();if(foldDesk)desk.scrollIntoView({block:'nearest'});else showPlayArea();};
     const clean=()=>{steer=null;steeringKeys.clear();held.clear();keyboard.clear();pointers.clear();taps.clear();inputs.forEach(b=>b.classList.remove('is-held'));};
-    function update(){
+    function update(input,oldStep=helpStep){
       const read=model.read();read.forEach((v,i)=>text(values[i],v));
       if(bays.length)model.manifest().forEach(({bay,cargo,lifted},i)=>{
         const b=bays[i];text(b.firstChild,bay);text(b.lastChild,lifted?'Lifted':cargo);
         b.classList.toggle('is-selected',model.cursor===i);
-        b.disabled=done||Boolean(model.run)||(started&&!playing);
+        b.disabled=model.ended||Boolean(model.run)||(started&&!playing);
       });
-      text(score,model.score+' / '+model.goal+' '+model.unit);
-      text(note,model.notice);
+      if(sail){
+        const launch=model.launchState();
+        dock.hidden=done;
+        sail.disabled=!launch.ready||(started&&!playing);
+        text(launchHint,launch.label);
+      }
+      score.hidden=model.goal===1&&!model.progressLabel;
+      text(score,model.progressLabel?.()??(model.score+' / '+model.goal+' '+model.unit));
+      while(guiding&&steps[helpStep].ready?.(model))nextCue();
+      // Let a successful guided action reveal the next move. For a miss, show
+      // the consequence while the pieces are still where the child placed them.
+      const gained=model.score>lastScore,changed=model.notice!==lastNotice;
+      if(oldStep!==helpStep&&guiding&&!model.run)reply='';
+      else if(!done&&(input||gained||changed)){
+        const response=model.ended?(model.won?coach.win(model,level):coach.lose(model,level)):
+          (gained&&coach.react(model,'point',level))||(changed&&coach.react(model,'feedback',level))||
+          (input&&coach.react(model,input,level));
+        if(response){reply=response;replyUntil=elapsed+5;replyMood=model.won||gained?'glad':'think';}
+        else if(input&&guiding)reply='';
+      }
+      displayGuide();
+      foldDesk?.setLocked(!model.canFold()||(started&&!playing));
+      if(desk)for(const b of inputs)b.disabled=!model.canFold()||(started&&!playing);
       if(model.score>lastScore&&!model.ended){
         window.arcadeSound?.('fold');
-        if(!matchMedia('(prefers-reduced-motion: reduce)').matches)score.animate([{transform:'scale(1.12)',background:'var(--gold)'},{transform:'scale(1)'}],{duration:350});
+        if(!model.reducedMotion)score.animate([{transform:'scale(1.12)',background:'var(--gold)'},{transform:'scale(1)'}],{duration:350});
       } else if(model.notice!==lastNotice&&!model.ended)window.arcadeSound?.('tap');
       lastScore=model.score;lastNotice=model.notice;
-      text(state,done?(model.won?'Complete':'Try again'):playing?'Playing':started?'Paused':'Ready');
+      text(state,done?(model.won?'Complete':'Try again'):playing&&!waitingForFocus()?(model.phaseLabel||'Playing'):started?'Paused':'Ready');
     }
-    function toggle(on){
+    function toggle(on,focusBoard=true){
       if(done)return;
-      playing=on;started=true;clean();last=0;q('.eq-gesture').hidden=true;
-      text(start,on?'Pause':'Resume');update();inputs.forEach(b=>b.disabled=!on);
-      if(on){canvas.focus({preventScroll:true});window.arcadeSound?.('launch');}
+      playing=on;started=true;clean();last=0;
+      text(start,on?'Pause':'Resume');inputs.forEach(b=>b.disabled=!on||model.ended);update();
+      if(on){if(focusBoard)canvas.focus({preventScroll:true});window.arcadeSound?.('launch');}
     }
     function refreshLevels(){
       wins=completed(game);
@@ -148,42 +218,74 @@
         else text(award,earnedThisRound?'+'+reward+' points':reward+' points already earned');
       }
     }
-    function finish(){
-      if(done)return;
-      done=true;playing=false;dirty=true;clean();
-      if(model.won){
-        wins=completed(game);earnedThisRound=!wins.has(level);
-        if(earnedThisRound){save(game.id,level);wins.add(level);}
+    function advanceResult(dt){
+      if(settleRemaining===null){
+        // Save on the winning move, even if the player leaves during its animation.
+        if(model.won){
+          guidedGames.add(game.id);
+          wins=completed(game);earnedThisRound=!wins.has(level);
+          if(earnedThisRound){save(game.id,level);wins.add(level);}
+        }
+        clean();inputs.forEach(b=>b.disabled=true);
+        settleRemaining=model.settleFor||0;
       }
-      start.hidden=true;inputs.forEach(b=>b.disabled=true);
+      if(settleRemaining>0){
+        const step=model.reducedMotion?settleRemaining:Math.min(dt,settleRemaining);
+        model.settle(step);settleRemaining-=step;
+        dt=Math.max(0,dt-step);
+        if(settleRemaining>0)return;
+      }
+      if(!model.reducedMotion&&(resultHold-=dt)>0)return;
+      done=true;playing=false;dirty=true;start.hidden=true;
       window.arcadeSound?.(model.won?'win':'land');update();
-      overlay.hidden=false;
+      overlay.hidden=false;mentor.hidden=true;
       overlay.innerHTML=`<div class="eq-result ${model.won?'mission-finish':''}">
         <h1 tabindex="-1">${model.won?(wins.size===levels.length?game.title+' complete!':'Level '+(level+1)+' complete!'):'Try that round again'}</h1>
+        ${model.won&&model.stars?'<div class="eq-stars" aria-label="'+model.stars+' out of 3 stars">'+ '★'.repeat(model.stars)+'☆'.repeat(3-model.stars)+'</div>':''}
         <div class="eq-round-points">${model.won?'<strong data-award></strong>':''}<small data-arcade-points></small></div>
-        ${model.won?'<section class="eq-takeaway"><h2>Why it worked</h2><p></p></section>':'<p>'+model.notice+'</p>'}
-        <small>${game.title} · Level ${level+1} · ${model.score} / ${model.goal} ${model.unit}</small>
+        <section class="eq-takeaway eq-mentor" data-mood="${model.won?'glad':'think'}">
+          <span class="eq-rivet" aria-hidden="true"></span><div class="eq-speech"><h2 class="eq-speaker">Rivet</h2><p></p></div>
+        </section>
         <div class="eq-result-actions">
           ${model.won&&wins.size<levels.length?'<button class="eq-primary" data-next>Next level →</button>':''}
           <button data-again>Play again</button><a href="#">All games</a>
           ${model.won?'<button data-download-results>Download result</button>':''}
         </div></div>`;
       refreshLevels();
-      if(model.won)text(overlay.querySelector('.eq-takeaway p'),(typeof model.takeaway==='function'?model.takeaway():model.takeaway)||game.concept);
-      overlay.querySelector('[data-again]').onclick=()=>play(game,level);
+      const resultTip=model.won?coach.win(model,level):coach.lose(model,level);
+      text(overlay.querySelector('.eq-takeaway p'),resultTip);
+      overlay.querySelector('[data-again]').onclick=()=>play(game,level,false,model.won?'':resultTip);
       const next=overlay.querySelector('[data-next]');if(next)next.onclick=()=>play(game,levels.find(n=>!wins.has(n)));
       overlay.querySelector('h1').focus({preventScroll:true});
     }
-    function action(k){if(!playing||!Object.hasOwn(game.controls,k))return;model.input(k);dirty=true;update();if(model.ended)finish();}
+    function action(k){
+      if(!playing||model.ended||!Object.hasOwn(game.controls,k))return;
+      const showMove=guiding&&!model.run&&(!desk||model.canFold());
+      const oldStep=helpStep;
+      const before=showMove?steps[helpStep].observe?.(model):undefined;
+      model.input(k);if(k==='act')foldDesk?.refresh();
+      if(showMove)advanceGuide(k,before);
+      dirty=true;update(k,oldStep);
+      if(model.ended)advanceResult(0);
+    }
+    function showPlayArea(){
+      const {top,bottom}=canvas.getBoundingClientRect(),height=window.innerHeight;
+      if(top>=0&&bottom<=height)return;
+      const space=height-(controls.getBoundingClientRect().bottom-top);
+      if(space>=0)window.scrollBy({top:top-Math.min(24,space/2),behavior:'instant'});
+      else canvas.scrollIntoView({block:'nearest',behavior:'instant'});
+    }
     bays.forEach((b,i)=>b.onclick=()=>{
-      if(!started)toggle(true);model.cursor=i;action('act');
+      if(!started)toggle(true);model.cursor=i;action('act');showPlayArea();
     });
+    const previousSteer=new Set();
     function frame(now){
       if(!canvas.isConnected)return;
+      model.reducedMotion=motionPreference.matches;
       const dt=last?Math.min(.08,(now-last)/1000):0;last=now;
-      if(playing){
+      const running=playing&&!document.hidden&&!waitingForFocus();
+      if(running){
         const seconds=dt*(slow?.57:1);elapsed+=seconds;
-        for(const [k,t] of taps){if(t<=now){taps.delete(k);if(!keyboard.has(k)&&![...pointers.values()].includes(k))held.delete(k);}}
         // Substeps keep steering and collision behavior stable on slower devices.
         const n=Math.max(1,Math.ceil(seconds/.024));
         steeringKeys.clear();
@@ -192,45 +294,92 @@
             const dx=steer.x-model.x, dz=steer.z-model.z;
             if(Math.abs(dx)>.16)steeringKeys.add(dx<0?'left':'right');
             if(Math.abs(dz)>.16)steeringKeys.add(dz<0?'up':'down');
-          } else if(steer.kind==='flight'){
-            if(Math.abs(steer.x-model.x)>.07)steeringKeys.add(steer.x<model.x?'left':'right');
-            if(Math.abs(steer.y-model.y)>.07)steeringKeys.add(steer.y<model.y?'down':'up');
           } else steeringKeys.add(steer.key);
         }
         const activeKeys=steer?new Set([...held,...steeringKeys]):held;
-        const trainWasMoving=Boolean(model.run);
-        for(let i=0;i<n&&!model.ended;i++)model.step(seconds/n,activeKeys);
-        if(trainWasMoving&&!model.run)dirty=true;
-        if(model.ended)finish();uiTime+=dt;if(uiTime>.09){update();uiTime=0;}
+        if(steer&&guiding){
+          const key=[...steeringKeys].find(k=>!previousSteer.has(k)&&steps[helpStep].keys.includes(k));
+          if(key)advanceGuide(key);
+        }
+        previousSteer.clear();
+        if(steer)for(const key of steeringKeys)previousSteer.add(key);
+        const wasAnimating=Boolean(model.run||model.animating);
+        let remaining=seconds;
+        for(let i=0;i<n&&!model.ended;i++){model.step(seconds/n,activeKeys);remaining-=seconds/n;}
+        // Count actual simulation time so a quick touch cannot fall between frames.
+        for(const [key,left] of taps){
+          if(left>seconds)taps.set(key,left-seconds);
+          else{taps.delete(key);release(key,inputs.find(b=>b.dataset.input===key));}
+        }
+        if(steer){
+          steer.minimum=Math.max(0,steer.minimum-seconds);
+          if(steer.released&&!steer.minimum)steer=null;
+        }
+        if(model.ended)advanceResult(Math.max(0,remaining));
+        if(wasAnimating&&!model.run&&!model.animating)dirty=true;
+        uiTime+=dt;if(uiTime>.09){update();uiTime=0;}
       }
-      const idlePuzzle=game.id==='circuit'||(game.id==='train-yard'&&!model.run);
-      const drawDue=now-lastPaint>=(world.ctx?1000/24:1000/61);
-      if(dirty||(playing&&!idlePuzzle&&drawDue)){
-        world.draw(model,elapsed);dirty=false;lastPaint=now;
+      const idlePuzzle=(game.id==='circuit'||game.id==='train-yard')&&!model.animating&&!model.run&&!settleRemaining;
+      const drawDue=!world.ctx||now+.1>=nextPaint;
+      if(dirty||(running&&!idlePuzzle&&drawDue)){
+        world.draw(model,elapsed);dirty=false;
+        // Keep the software renderer on a 24 Hz clock, even on a 60 or 90 Hz display.
+        if(world.ctx&&drawDue){
+          const interval=1000/24;
+          nextPaint=now+interval-Math.max(0,now-nextPaint)%interval;
+        }
       }
       raf=requestAnimationFrame(frame);
     }
-    function pause(){if(playing)toggle(false);}
-    const hide=()=>{if(document.hidden)pause();};
+    // Losing host-window focus releases held controls. Only the Pause button
+    // and Escape require a manual resume. Visible experiments can finish on their own.
+    function suspend(){away=true;clean();last=0;if(playing)update();}
+    function returnToGame(){if(away){away=false;last=0;if(playing)update();}}
+    const visibility=()=>{if(document.hidden)suspend();else returnToGame();};
     const press=(k,b)=>{held.add(k);b?.classList.add('is-held');action(k);};
-    const release=(k,b)=>{if(!keyboard.has(k)&&![...pointers.values()].includes(k)){held.delete(k);b?.classList.remove('is-held');}};
+    const release=(k,b)=>{if(!taps.has(k)&&!keyboard.has(k)&&![...pointers.values()].includes(k)){held.delete(k);b?.classList.remove('is-held');}};
+    const continuous=k=>['lander','marble','solar'].includes(game.id)||(game.id==='racecar'&&k==='act');
+    let pointerAction=null;
+    const beginPointer=()=>{returnToGame();pointerAction=null;};
+    const preventRetargetedClick=e=>{
+      // A touch already applied on press can produce a click on the control now under it.
+      if(e.detail>0&&pointerAction&&!pointerAction.contains(e.target)){e.preventDefault();e.stopImmediatePropagation();}
+      pointerAction=null;
+    };
     for(const b of inputs){
       const k=b.dataset.input;
-      b.onpointerdown=e=>{if(done||e.button!==0||started&&!playing)return;if(!started)toggle(true);e.preventDefault();b.setPointerCapture(e.pointerId);pointers.set(e.pointerId,k);press(k,b);};
+      b.onpointerdown=e=>{
+        if(done||e.button!==0||(started&&!playing))return;
+        if(game.id==='bridge'&&(k==='up'||k==='down'))b.setPointerCapture(e.pointerId);
+        if(!continuous(k))return;
+        pointerAction=b;e.preventDefault();if(!started)toggle(true);
+        b.setPointerCapture(e.pointerId);pointers.set(e.pointerId,k);
+        if(e.pointerType==='touch')taps.set(k,.11);
+        press(k,b);
+      };
       b.onlostpointercapture=e=>{pointers.delete(e.pointerId);release(k,b);};
-      b.onclick=e=>{if(e.detail===0&&!done&&(!started||playing)){if(!started)toggle(true);held.add(k);taps.set(k,performance.now()+180);action(k);}};
+      b.onclick=e=>{
+        if(done||(started&&!playing))return;
+        if(!started)toggle(true);
+        if(!continuous(k))action(k);
+        else if(e.detail===0){taps.set(k,.14);press(k,b);}
+        showPlayArea();
+      };
     }
     const map={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',a:'left',d:'right',w:'up',s:'down',' ':'act',e:'test'};
     const keydown=e=>{
-      if(e.altKey||e.ctrlKey||e.metaKey||!root.contains(e.target)||e.target.closest('select,input,textarea'))return;
+      if(e.altKey||e.ctrlKey||e.metaKey||!root.contains(e.target)||e.defaultPrevented||e.target.closest('select,input,textarea,.eq-paper-desk'))return;
       if(e.key==='Escape'&&started&&!done){toggle(!playing);return;}
-      const k=map[e.key];if(done||started&&!playing||!Object.hasOwn(game.controls,k))return;
+      const k=map[e.key];if(model.ended||started&&!playing||!Object.hasOwn(game.controls,k))return;
       if(e.key===' '&&e.target.closest('button,a,summary'))return;
-      if(!started)toggle(true);e.preventDefault();if(keyboard.has(k))return;keyboard.add(k);press(k,inputs.find(b=>b.dataset.input===k));
+      if(!started)toggle(true);e.preventDefault();if(keyboard.has(k))return;keyboard.add(k);press(k,inputs.find(b=>b.dataset.input===k));showPlayArea();
     };
     const keyup=e=>{const k=map[e.key];if(!k)return;keyboard.delete(k);release(k,inputs.find(b=>b.dataset.input===k));};
     window.addEventListener('keydown',keydown);window.addEventListener('keyup',keyup);
-    window.addEventListener('blur',pause);window.addEventListener('pagehide',pause);document.addEventListener('visibilitychange',hide);
+    window.addEventListener('blur',suspend);window.addEventListener('focus',returnToGame);
+    window.addEventListener('pagehide',suspend);window.addEventListener('pageshow',returnToGame);
+    root.addEventListener('pointerdown',beginPointer,true);root.addEventListener('click',preventRetargetedClick,true);root.addEventListener('keydown',returnToGame,true);
+    document.addEventListener('visibilitychange',visibility);
     // Read positions from the play camera so taps hit the same pieces at every size.
     const ray=new THREE.Raycaster();
     function hit(e,normal,height){
@@ -243,30 +392,29 @@
       if(!steer||steer.pointer!==e.pointerId)return;
       if(steer.kind==='target'){
         const point=hit(e,horizontal,0);if(point){steer.x=point.x;steer.z=point.z;}
-      } else if(steer.kind==='flight'){
-        const point=hit(e,vertical,2.6);if(point){steer.x=clip(point.x,-3,3);steer.y=clip(point.y,.72,3.05);}
       } else if(game.id==='solar'){
         const point=hit(e,vertical,0);if(point)steer.key=point.x<0?'left':'right';
       }
     }
     canvas.onpointerdown=e=>{
-      if(done||started&&!playing||model.run||e.button!==0)return;
+      if(model.ended||started&&!playing||model.run||e.button!==0)return;
       const id=game.id,point=hit(e,horizontal,game.grid?.[3]??(game.id==='fireflies'?.6:.15));
       if(!point)return;
       const {x,z}=point;
       if(!started)toggle(true);
+      pointerAction=canvas;
       canvas.focus({preventScroll:true});
       if(game.grid){
         const [cols,rows,pitch]=game.grid,c=Math.floor(x/pitch+cols/2),r=Math.floor(z/pitch+rows/2);
-        if(c<0||c>=cols||r<0||r>=rows)return;
+        if(c<0||c>=cols||r<0||r>=rows||(id==='train-yard'&&level===0&&r!==1))return;
         model.cursor=r*cols+c;action('act');return;
       }
       if(id==='ferry'){
         const deck=hit(e,horizontal,.73);if(deck&&model.selectHold(deck.x,deck.z))action('act');return;
       }
       if(id==='water'){if(model.selectBoom(x,z))action('act');return;}
-      if(['marble','flight','solar','lander'].includes(id)){
-        steer={pointer:e.pointerId,kind:id==='flight'?'flight':['solar','lander'].includes(id)?'key':'target',key:'act'};
+      if(['marble','solar','lander'].includes(id)){
+        steer={pointer:e.pointerId,kind:['solar','lander'].includes(id)?'key':'target',key:'act',minimum:e.pointerType==='touch'?.11:0,released:false};
         canvas.setPointerCapture(e.pointerId);moveOnBoard(e);return;
       }
       if(id==='construction'){
@@ -285,12 +433,11 @@
         const pad=pads.find(([cx,cz])=>Math.hypot(cx-x,cz-z)<1.05);if(pad)action(pad[2]);return;
       }
       if(id==='bridge'){
-        if(model.motion||model.score>=3)return;
-        const tip=hit(e,horizontal,1.03);if(!tip)return;
-        const length=clip(tip.x-[-3.6,-.95,1.88][model.score],.44,2.68);
-        for(let n=0;n<16&&Math.abs(length-model.length)>.081;n++)action(length>model.length?'right':'left');
+        const face=hit(e,vertical,.67);
+        if(face&&model.selectBay(face.x))action('act');
         return;
       }
+      if(id==='flight')return;
       if(id==='balance'){
         const pt=hit(e,horizontal,1.5);if(!pt||pt.x<.35)return;
         const slot=clip(Math.round(pt.x/.88),1,4);
@@ -304,19 +451,47 @@
       for(let n=0;n<Math.abs(move);n++)action(move>0?'right':'left');
     };
     canvas.onpointermove=moveOnBoard;
-    canvas.onlostpointercapture=e=>{if(steer?.pointer===e.pointerId)steer=null;};
+    canvas.onpointercancel=e=>{if(steer?.pointer===e.pointerId)steer=null;};
+    canvas.onlostpointercapture=e=>{
+      if(steer?.pointer!==e.pointerId)return;
+      if(steer.minimum>0)steer.released=true;else steer=null;
+    };
+    if(game.id==='bridge'){
+      for(const button of inputs.filter(b=>['up','down'].includes(b.dataset.input))){
+        button.addEventListener('pointerup',e=>{
+          if(started&&!playing||done||document.elementFromPoint(e.clientX,e.clientY)!==canvas)return;
+          const face=hit(e,vertical,.67);
+          if(face&&model.selectBay(face.x)){
+            if(!started)toggle(true);action(button.dataset.input);action('act');pointerAction=canvas;
+          }
+        });
+      }
+    }
     q('[data-level]').onchange=e=>play(game,Number(e.target.value));
-    start.onclick=()=>toggle(!playing);q('[data-reset]').onclick=()=>play(game,level);
+    start.onclick=()=>{toggle(!playing);if(playing)showPlayArea();};q('[data-reset]').onclick=()=>play(game,level,bowHeavy);
+    const example=q('a[href="#ferry/bow-heavy"]');
+    if(example)example.onclick=e=>{if(location.hash===example.hash){e.preventDefault();play(game,0,true);}};
     q('[data-pace]').onclick=e=>{slow=!slow;e.currentTarget.setAttribute('aria-pressed',slow);};
     const resize=new ResizeObserver(()=>dirty=true);resize.observe(canvas);
-    session={refreshLevels,stop(){cancelAnimationFrame(raf);clean();resize.disconnect();world.dispose();
-      window.removeEventListener('keydown',keydown);window.removeEventListener('keyup',keyup);window.removeEventListener('blur',pause);window.removeEventListener('pagehide',pause);document.removeEventListener('visibilitychange',hide);}};
-    update();world.draw(model,0);raf=requestAnimationFrame(frame);
-    if(matchMedia('(max-width:720px)').matches)q('.eq-play-head').scrollIntoView({block:'start',behavior:'instant'});
+    session={gameId:game.id,world,refreshLevels,stop(keepWorld){cancelAnimationFrame(raf);clean();resize.disconnect();foldDesk?.destroy();if(!keepWorld)world.dispose();
+      window.removeEventListener('keydown',keydown);window.removeEventListener('keyup',keyup);
+      window.removeEventListener('blur',suspend);window.removeEventListener('focus',returnToGame);
+      window.removeEventListener('pagehide',suspend);window.removeEventListener('pageshow',returnToGame);
+      root.removeEventListener('pointerdown',beginPointer,true);root.removeEventListener('click',preventRetargetedClick,true);root.removeEventListener('keydown',returnToGame,true);
+      document.removeEventListener('visibilitychange',visibility);}};
+    update();displayGuide();world.draw(model,0);raf=requestAnimationFrame(frame);
+    if(previousTop!==undefined&&previousTop<window.innerHeight&&previousTop+canvas.clientHeight>0)
+      window.scrollBy({top:canvas.getBoundingClientRect().top-previousTop,behavior:'instant'});
+    else if(matchMedia('(max-width:720px)').matches)q('.eq-play-head').scrollIntoView({block:'start',behavior:'instant'});
     else window.scrollTo({top:0,behavior:'instant'});
     q('h1').focus({preventScroll:true});
   }
-  function route(){const game=questGames.find(g=>g.id===location.hash.slice(1));if(game)play(game);else home(Boolean(lastGame));}
+  function route(initial=false){
+    const hash=location.hash.slice(1);
+    const sharedLoad=hash==='ferry/bow-heavy'||(initial===true&&hash==='ferry'&&new URLSearchParams(location.search).get('v')==='outcome-motion');
+    const game=questGames.find(g=>g.id===(sharedLoad?'ferry':hash));
+    if(game)play(game,sharedLoad?0:undefined,sharedLoad);else home(Boolean(lastGame));
+  }
   window.addEventListener('hashchange',route);
   window.addEventListener('storage',event=>{
     if(event.key!==null&&event.key!==legacyKey&&!event.key.startsWith(levelPrefix))return;
@@ -325,5 +500,5 @@
     if(session)session.refreshLevels();else home();
   });
   window.addEventListener('quest-progress-cleared',()=>{memory.clear();if(session)session.refreshLevels();else home();});
-  route();
+  route(true);
 })();

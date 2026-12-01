@@ -9,7 +9,8 @@
     <link rel="stylesheet" href="styles.css?v=mission12" />
     <link rel="stylesheet" href="games.css" />
     <link rel="stylesheet" href="purdue-brand.css?v=engineering-levels" />
-    <link rel="stylesheet" href="quest-arcade.css?v=level-points" />
+    <link rel="stylesheet" href="quest-arcade.css?v=rivet-play" />
+    <link rel="stylesheet" href="paper-fold.css?v=rivet-play" />
   </head>
   <body class="quest-page game-page">
     <a class="skip-link" href="#quest">Skip to content</a>
@@ -17,8 +18,9 @@
       <div class="ofe-masthead">
         <a class="purdue-signature" href="https://www.purdue.edu/"><img src="assets/purdue/purdue-university.svg" alt="Purdue University home" width="190" height="50" /></a>
         <a class="ofe-unit" href="index.html">Engineer Quest</a>
+        <button type="button" class="eq-menu" hidden aria-controls="arcade-nav" aria-expanded="false">Menu</button>
       </div>
-      <nav class="ofe-nav" aria-label="Primary navigation">
+      <nav class="ofe-nav" id="arcade-nav" aria-label="Primary navigation">
         <a href="index.html">Engineer Quest</a>
         <a href="elementary.html" aria-current="page">Grades K-5</a>
         <a href="middle.html">Grades 6-8</a>
@@ -30,9 +32,11 @@
     <main tabindex="-1" class="quest-main eq-main" id="quest"></main>
     <script src="assets/vendor/three-0.160.1.min.js"></script>
     <script src="purdue-majors.js"></script>
-    <script src="arcade-world.js?v=engineering-levels"></script>
-    <script src="arcade-games.js?v=design-tests"></script>
-    <script src="quest-arcade.js?v=level-points"></script>
+    <script src="arcade-world.js?v=rivet-play"></script>
+    <script src="arcade-games.js?v=rivet-play"></script>
+    <script src="arcade-tutorials.js?v=rivet-play"></script>
+    <script src="paper-fold-input.js?v=rivet-play"></script>
+    <script src="quest-arcade.js?v=rivet-play"></script>
     <footer class="ofe-footer">
       <div class="footer-intro"><p class="eyebrow">Keep exploring</p><h2>Explore Purdue Engineering</h2><a href="https://www.purdue.edu/futureengineers/">Office of Future Engineers <span aria-hidden="true">→</span></a></div>
       <div class="footer-details"><p><strong>Engineer Quest</strong><br />An engineering exploration project for K-12 students.<br />Results reflect interests, not ability or admission eligibility.</p>
