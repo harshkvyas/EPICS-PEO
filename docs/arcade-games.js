@@ -381,6 +381,12 @@ function pitLane(level){
 }
 function paperFlight(level){
   const target=[6,9,12][level],m=round(1,'goal');
+  const runway=[
+    {ground:'#accca4',edge:'#77957e',wind:0},
+    {ground:'#c9b184',edge:'#a08059',wind:1.45},
+    {ground:'#91b7bf',edge:'#637e92',wind:1.05}
+  ][level];
+  const windAt=distance=>level===2&&distance>=5&&distance<10?3.05:runway.wind;
   const presets=[[.54,.08,.69,.92],[.78,.08,.88,.92]];
   const panel=[[1.18,0],[-.50,1.14],[-1.06,1.00],[-.70,0]];
   const bend=1.12,foldLimit=5,epsilon=1e-8;
@@ -560,7 +566,8 @@ function paperFlight(level){
     }
     settlePlane(dt);
     if(!flying)return;
-    const drag=airDrag*Math.hypot(vx,vy);
+    const relativeX=vx+windAt(x);
+    const drag=airDrag*Math.hypot(relativeX,vy);
     const nextY=y+vy*dt;
     if(nextY<=0){
       x+=vx*dt*y/(y-nextY);y=0;flying=false;best=Math.max(best,x);
@@ -570,17 +577,42 @@ function paperFlight(level){
         m.takeaway='Your plane flew '+distance+' at '+angle+'° and '+speed+' m/s. Folding more wing area upward reduces drag in this model.';
         m.point('Past the flag!');
       }else m.notice=distance+'! Try a new angle or a faster throw.';
-    }else{x+=vx*dt;y=nextY;vx-=drag*vx*dt;vy-=(9.81+drag*vy)*dt;}
+    }else{x+=vx*dt;y=nextY;vx-=drag*relativeX*dt;vy-=(9.81+drag*vy)*dt;}
   };
   m.read=()=>[m.foldName(),angle+'° at '+speed+' m/s','Best throw',best?Number(best.toFixed(1))+' meters':'No throws yet'];
-  m.draw=p=>{
+  m.draw=(p,time)=>{
     const t=retrieval&&!m.reducedMotion?retrieval.time/returnTime:1,back=t*t*(3-2*t);
     const shownX=retrieval?retrieval.x*(1-back)+x*back:x;
     const shownY=retrieval?retrieval.y*(1-back)+y*back+.72*Math.sin(t*Math.PI):y;
     const shownPitch=m.reducedMotion?(flying?Math.atan2(vy,vx):x===0?angle*Math.PI/180:0)
       :retrieval?retrieval.pitch*(1-back)+pitch*back:pitch;
     const scale=.40,origin=-3.4,planeX=origin+shownX*scale,follow=Math.max(0,planeX-3.4);
-    p.base(10,4,'#accca4','#77957e');
+    p.base(10,4,runway.ground,runway.edge);
+    p.box(0,.024,.36,9.8,.03,1.28,level===2?'#8fa3ab':'#d5c8a8');
+    if(level===0){
+      p.tree(-4.12,-1.39,.61);p.tree(4.18,-1.31,.77);
+    }else{
+      // Each sock sits where the simulated headwind changes.
+      for(const meter of (level===1?[3,14,22]:[3,5,8,10,17,24])){
+        const at=origin+meter*scale-follow;
+        if(Math.abs(at)>4.65)continue;
+        const gust=windAt(meter)>2,z=-1.46,h=.84;
+        const swing=m.reducedMotion?0:.09*Math.sin(time*4+meter);
+        p.box(at,h/2,z,.058,h,.058,'#4b575b');
+        for(let i=0;i<4;i++)p.drum(at-.1-i*.139,h+swing*i/3,z,.24-i*.043,.15,.24-i*.043,
+          i%2?'#f7e9cd':gust?'#af4d31':'#d78a45',0,0,Math.PI/2);
+      }
+      if(level===2){
+        const a=Math.max(-4.9,origin+5*scale-follow),b=Math.min(4.9,origin+10*scale-follow);
+        if(b>a){
+          p.box((a+b)/2,.027,-.74,b-a,.029,.6,'#4f8ca5');
+          for(let i=0;i<5;i++){
+            const f=(i/5+(m.reducedMotion?0:time*.24))%1,at=b-(b-a)*f;
+            p.beam([at,.31+i*.14,-.53],[Math.max(a,at-.38),.31+i*.14,-.53],.04,'#c9e3e9');
+          }
+        }
+      }
+    }
     for(let meter=0;meter<=32;meter++){
       const at=origin+meter*scale-follow;
       if(at>=-4.8&&at<=4.8)p.box(at,.04,.35,.04,.045,meter%5===0?.66:.26,'#405858');
@@ -781,8 +813,22 @@ function ferry(level){
     return [next?'Next crate':bay(m.cursor),cargo,'Boat balance',describe(moment())];
   };
   m.draw=(p,t)=>{
-    p.base(9.7,5.7,'#70ACB2','#557D8A');waves(p,t);
-    p.box(0,.16,-2.05,9.68,.34,1.52,'#8d7761');
+    p.base(9.7,5.7,['#70acb2','#5d9aaa','#568d9e'][level],'#557d8a');waves(p,t);
+    p.box(0,.16,-2.05,9.68,.34,1.52,level?'#888780':'#8d7761');
+    if(level===1)for(const x of [-4.5,4.5]){
+      p.box(x,.78,-2.62,.56,.86,.40,'#9e654c');
+      for(let i=0;i<3;i++)p.box(x,.52+i*.24,-2.401,.53,.06,.045,'#d5a776');
+      p.box(x,1.23,-2.62,.62,.09,.49,'#4d6367');
+    }
+    if(twoPorts){
+      // Gold rails identify the dock where the first crate comes off.
+      for(const x of [2.98,4.12]){
+        p.box(x,.60,-2.48,.085,.48,.085,'#d4a754');
+        p.box(x,.60,-1.4,.085,.48,.085,'#d4a754');
+        p.box(x,.83,-1.94,.075,.076,1.13,'#f7ce68');
+      }
+      p.box(3.55,.365,-2.47,1.2,.065,.14,'#685740');
+    }
     for(let x=-4;x<=4;x++)p.box(x,.345,-2.05,.035,.025,1.5,'#695d4e');
     for(const x of [-3.95,3.95]){
       p.drum(x,.53,-1.55,.23,.42,.23,'#34464b');
@@ -875,6 +921,7 @@ function moonLander(level){
   const m=round(1,'landing');
   Object.assign(m,{x:[1.05,-1.5,-2.9][level],y:3.45,vx:[0,.45,-.55][level],vy:0,fuel:[3.6,2.65,2.4][level]});
   const pad=1.65+level*.28,tolerance=.85-level*.08,sideLimit=[.85,.65,.45][level];
+  const ridgeEnd=-1.04,ridgeTop=.46;
   m.objective=['Touch down inside the pad below 1 m/s descent and 0.85 m/s drift.','Brake your sideways drift below 0.65 m/s before landing. Both jets draw fuel.','Counter the initial drift and land below 0.45 m/s sideways on a smaller fuel reserve.'][level];
   const aligned=()=>near(m.x,pad,tolerance);
   let mainPlume=0,sidePlume=0,burnTime=0;
@@ -897,6 +944,10 @@ function moonLander(level){
     // Lateral velocity persists in a vacuum until an opposing jet fires.
     m.vx+=m.side*dt*2.5;m.x+=m.vx*dt;
     m.vy+=dt*((requestMain?3.64*power:0)-.89);m.y+=m.vy*dt;
+    if(level===2&&m.x<ridgeEnd&&m.y<ridgeTop){
+      m.y=ridgeTop;m.contact={hard:true,skidding:false,time:0};m.settleFor=.86;
+      m.end(false,'Hit the rock ledge. Clear it before you come down.');return;
+    }
     if(Math.abs(m.x)>4.75||m.y>5.35){m.end(false,'Left the landing area. Pulse the jets and brake before reaching the pad.');return;}
     if(m.y<=0){
       m.y=0;m.firing=false;m.side=0;
@@ -918,13 +969,27 @@ function moonLander(level){
     return [Number(m.fuel.toFixed(1))+' seconds of fuel',drop,'Sideways motion',side];
   };
   m.draw=(p,t)=>{
-    p.base(10,5,'#aba9bc','#7d7b92');
+    p.base(10,5,['#aba9bc','#8f9aab','#847d91'][level],['#7d7b92','#647586','#5f586e'][level]);
     for(let i=0;i<7;i++){const x=i*1.41-4.2,z=i%2?-1.75:1.65;p.drum(x,.04,z,.85,.08,.69,'#9291a6');p.ball(x+.38,.13,z-.22,.31,.27,.34,'#c1bdca');}
     p.drum(pad,.06,0,2.35-level*.14,.12,1.85,'#56667b');p.ring(pad,.135,0,tolerance*2.3,tolerance*2.3,.55,palette.gold,-Math.PI/2);
+    if(level===1){
+      for(const x of [pad-1.12,pad+1.12]){
+        p.box(x,.28,-.61,.14,.53,.14,'#526574');
+        p.ball(x,.58,-.61,.23,.23,.23,'#ede3ba');
+      }
+      p.beam([pad-1.13,.38,-.61],[pad+1.13,.38,-.61],.07,'#8c9eac');
+      p.box(3.87,.33,-1.95,1.04,.65,.81,'#7d969f');
+      p.box(3.87,.69,-1.95,1.15,.1,.88,'#c0bca7');
+    }
+    if(level===2){
+      p.box((ridgeEnd-4.68)/2,ridgeTop/2,.07,4.68+ridgeEnd,ridgeTop,1.84,'#655d75');
+      p.box(ridgeEnd-.12,ridgeTop+.018,.07,.09,.037,1.83,'#c9af7a');
+      for(let i=0;i<4;i++)p.box(-4.19+i*.75,ridgeTop+.045,-.52,.37,.093,.34,'#888095');
+    }
     const hit=m.contact,u=hit?(m.reducedMotion?1:hit.time/m.settleFor):0;
     const slide=hit?.skidding?clip(m.vx*.48,-1.03,1.03)*(1-(1-u)**2):0;
     const x=m.x+slide,y=m.y;
-    p.drum(x,.15,0,.56,.025,.39,aligned()?'#48645a':'#767486');
+    p.drum(x,level===2&&x<ridgeEnd?ridgeTop+.02:.15,0,.56,.025,.39,aligned()?'#48645a':'#767486');
     p.flag(3.65,0,-1.6,'#e7bc71');
     for(let i=0;i<3;i++)p.ball(-3.85+i*.49,.15,-1.65,.85-i*.1,.65-i*.12,.64,'#aba8ba');
     const compression=hit?.hard ? .24*Math.min(u*4,1) : .09*Math.sin(u*Math.PI);
@@ -1064,8 +1129,21 @@ function tower(level){
   m.draw=p=>{
     const weak=m.run?.weak||m.slip;
     const node=(col,floor,z)=>[(col-1)*3+drift(floor),foot+floor*height,z];
-    p.base(9.9,4.8,'#d4c09e','#a19380');
+    const foundations=[['#d4c09e','#a19380'],['#c8b28d','#95836b'],['#a8b5b5','#697e85'],['#9ca9a4','#6d7d79']];
+    p.base(9.9,4.8,...foundations[level]);
     p.box(0,.12,-.23,6.72,.24,2.06,'#9caaa5');
+    if(level===1){
+      // One landing for each floor shows which stories are in the test.
+      for(let f=1;f<=floors;f++)p.box(3.54,foot+f*height,-.79,.88,.12,.66,'#73868b');
+      p.beam([3.9,.26,-.79],[3.9,foot+height*floors,-.79],.105,'#b7834b');
+    }
+    if(level===2){
+      for(const side of [-1,1]){
+        p.box(side*3.82,.15,1.17,.70,.28,.58,'#6b7e83');
+        p.drum(side*3.82,.48,1.17,.48,.38,.48,side===1?'#3a7196':'#ae654b');
+        p.drum(side*3.82,.72,1.17,.63,.12,.63,'#687e82');
+      }
+    }
     if(deliverySite){
       // Striped loading lane crosses the sill and runs underneath the frame.
       p.box(-1.5,.26,.38,1.55,.07,3.5,'#818b8d');
@@ -1128,15 +1206,17 @@ function tower(level){
   return m;
 }
 function bridgeSpan(level){
-  const m=round(1,'crossing'),needs=[[1,0,0],[1,1,0],[1,2,1]][level],braces=[0,0,0];
-  const required=needs.reduce((a,b)=>a+b,0),bits=n=>Number(Boolean(n&1))+Number(Boolean(n&2));
+  const m=round(1,'crossing'),needs=[[-1,0,0],[1,2,0],[2,3,1]][level],braces=[0,0,0];
+  const bits=n=>Number(Boolean(n&1))+Number(Boolean(n&2));
+  const required=needs.reduce((sum,n)=>sum+(n===-1?1:bits(n)),0);
+  const slantName=n=>n===1?'╱':'╲';
   const names=['first','middle','last'];
   let slant=1,car=-3.9,driving=false;
   const fitted=braces.map(()=>[0,0]);
   let inspection=null;
   m.cursor=0;
-  m.objective=['Brace the first bay for the cart.','Brace the first two bays for the cart.','Brace all three bays. The middle needs two braces.'][level];
-  m.notice='Add one brace for each gold block.';
+  m.objective=['Put a brace under the gold block.','Match the two gold marks to stop the bridge swaying.','Match the gold marks. Make an X in the middle.'][level];
+  m.notice=level?'Use the gold marks to pick the brace shapes.':'Either brace works in the first section.';
   m.selectBay=x=>{if(driving||x< -3||x>=3)return false;m.cursor=Math.floor((x+3)/2);return true;};
   m.chooseBrace=n=>{if(!driving){slant=n;m.notice='Tap a section to add or remove this brace.';}};
   m.input=k=>{
@@ -1145,8 +1225,13 @@ function bridgeSpan(level){
     if(k==='up'||k==='down')m.chooseBrace(k==='up'?1:2);
     if(k==='act'){braces[m.cursor]^=slant;const count=bits(braces[m.cursor]);m.notice='The '+names[m.cursor]+' section now has '+count+(count===1?' brace.':' braces.');}
     if(k==='test'){
-      const weak=needs.findIndex((n,i)=>bits(braces[i])<n);
-      if(weak>=0){m.cursor=weak;inspection=m.reducedMotion?null:{stop:-3.43+2*weak,hold:.32};const missing=needs[weak]-bits(braces[weak]);m.notice='Add '+missing+' more '+(missing===1?'brace':'braces')+' to the '+names[weak]+' section.';return;}
+      const weak=needs.findIndex((n,i)=>n===-1?!braces[i]:(braces[i]&n)!==n);
+      if(weak>=0){
+        m.cursor=weak;inspection=m.reducedMotion?null:{stop:-3.43+2*weak,hold:.32};
+        const missing=needs[weak]&~braces[weak];
+        const shape=needs[weak]===-1?'a brace':missing===3?'an X':'a '+slantName(missing)+' brace';
+        m.notice='Add '+shape+' to the '+names[weak]+' section.';return;
+      }
       inspection=null;driving=true;m.notice='Your bridge holds. Here comes the cart!';
     }
   };
@@ -1170,14 +1255,18 @@ function bridgeSpan(level){
     if(car<3.9)return;
     driving=false;const used=braces.reduce((n,b)=>n+bits(b),0);
     m.stars=Math.max(1,3-(used-required));
-    m.takeaway='Your cart crossed on '+used+' '+(used===1?'brace':'braces')+'. This level needs at least '+required+'.';
+    m.takeaway=['One brace split the frame into triangles and kept it from leaning.','Different brace slants held the bridge steady against pushes from different sides.','An X helped the middle of the bridge handle a push from either side.'][level];
     m.point('The cart crossed!');
   };
   m.read=()=>['Your brace',slant===1?'Leans right':'Leans left','Section',names[m.cursor]];
   m.draw=p=>{
-    p.base(9.5,4.6,palette.water,'#608a94');
-    for(const side of [-1,1])p.box(side*3.85,.61,0,1.7,1.22,2.45,'#91aa85');
-    p.box(0,1.2,0,6.8,.17,1.45,'#ac835a');
+    p.base(9.5,4.6,[palette.water,'#8da4a5','#527c8a'][level],'#608a94');
+    for(const side of [-1,1]){
+      p.box(side*3.85,.61,0,1.7,1.22,2.45,['#91aa85','#9d8563','#7a8787'][level]);
+      if(level)for(let i=0;i<3;i++)p.box(side*(3.66-.08*i),.23+i*.31,0,1.44,.08,2.51,'#b3a083');
+      if(level===2)p.box(side*3.88,.20,0,1.22,.37,3.62,'#58666c');
+    }
+    p.box(0,1.2,0,6.8,.17,1.45,level?'#8c9897':'#ac835a');
     for(let i=0;i<3;i++){
       const x=-3+2*i;
       p.box(x+1,1.30,.73,1.94,.085,.13,i===m.cursor?palette.gold:'#556c75');
@@ -1192,9 +1281,21 @@ function bridgeSpan(level){
           p.beam([bottom,1.3,z],[bottom+2*dir*length,1.3+1.25*length,z],.14,j?'#246b86':'#bf692c');
         }
       }
-      for(let j=0;j<needs[i];j++)p.crate(x+.78+j*.5,1.30,-.14,.38,'#d6a23d');
+      const mark=needs[i];
+      if(mark===-1)p.crate(x+1,1.30,-.14,.38,'#d6a23d');
+      if(mark>0){
+        p.box(x+1,.99,.70,.74,.45,.07,'#2e424c');
+        for(const j of [0,1])if(mark&(1<<j)){
+          const s=j?-1:1;
+          p.beam([x+1-.23*s,.84,.75],[x+1+.23*s,1.14,.75],.075,'#ffda70');
+        }
+      }
     }
     p.kart(car,1.32,0,'#b84f3a');p.flag(4,1.22,-.85);
+    if(level){
+      p.box(car-.49,1.56,0,.46,.18,.74,'#794840');
+      p.crate(car-.49,1.65,0,level===2?.51:.36,'#c3904c');
+    }
   };return m;
 }
 
@@ -1282,7 +1383,7 @@ function railYard(level){
   };
   m.read=()=>['Track tile',switches.has(m.cursor)?(rot[m.cursor]%2?'Crate track':'Main track'):['Top','Middle','Bottom'][Math.floor(m.cursor/4)]+' row, tile '+(m.cursor%4+1),level?'Crates picked up':'Station',level?m.served+' of '+sidings.length:'Finish flag'];
   m.draw=p=>{
-    p.base(9,6.2,'#a8c899','#8fa087');
+    p.base(9,6.2,['#a8c899','#c3aa82','#93a6a3'][level],['#8fa087','#a88a69','#738b8d'][level]);
     const run=returning?.run||m.run||lastRun;
     const fraction=returning?returning.time/returning.duration:0;
     const travel=returning?returning.travel*(1-fraction*fraction*(3-2*fraction)):m.travel;
@@ -1331,6 +1432,16 @@ function railYard(level){
       for(const x of [3.65,3.98,4.31])p.box(side*x,.19,0,.095,.095,.62,'#947151');
     }
     p.flag(4.22,.45,-.62,'#e56325');p.tree(-3.92,-1.95,.86);
+    if(level)for(const id of sidings){
+      const [x,z]=pos(id);
+      p.box(x+.50,.194,z-.50,.69,.06,.69,'#647e83');
+      for(const side of [-1,1])p.box(x+.50+side*.32,.25,z-.5,.035,.15,.73,'#d9ae62');
+    }
+    if(level===2){
+      for(const x of [-.7,.7])p.box(x,.47,-3,.10,.92,.10,'#586d75');
+      p.box(0,.95,-3,1.53,.12,.16,'#ad8a60');
+      for(const x of [-.50,0,.50])p.box(x,.94,-2.91,.18,.088,.033,'#ebc877');
+    }
     p.box(3.91,.18,-1.78,1.03,.36,1.55,'#c2ad85');
     p.box(3.91,.62,-1.78,.79,.72,1.18,'#eac681');
     for(const side of [-1,1])p.box(3.91+side*.25,1.05,-1.78,.6,.09,1.43,'#a35541',0,0,-side*.33);
@@ -1350,9 +1461,11 @@ function railYard(level){
 function marble(level){
   const stops=[[],[[-2.6,-1.65]],[[.75,1.52],[.35,-1.7]]][level].concat([[3.1,-1.82]]);
   const m=round(stops.length,level?'rings':'ring'),holes=[[-.6,.75],[1.65,-.45],[-1.2,-1.4],[2.85,1.35]].slice(0,2+level);
+  const bumpers=[[],[],[[-.85,-.18],[1.51,.78]]][level];
   const resistance=[1.9,1.38,.98][level],limit=[1.65,1.2,.9][level];
   Object.assign(m,{x:-3.15,z:1.8,vx:0,vz:0,tiltX:0,tiltZ:0});
-  m.objective=level?'Slow down inside each of the '+m.goal+' gold rings.':'Roll into the gold ring and slow down.';
+  m.objective=['Roll into the gold ring and slow down.','This board is slippery. Slow down inside both rings.',
+    'Roll around the bumpers. Slow down inside all three rings.'][level];
   let pocket=null,rollX=0,rollZ=0;
   const flags=stops.map(()=>0);
   const raiseFlags=dt=>flags.forEach((v,i)=>{if(i<m.score)flags[i]=Math.min(1,v+dt*3.5);});
@@ -1383,7 +1496,18 @@ function marble(level){
     raiseFlags(dt);
     tilt(axis(k,'up','down'),-axis(k,'left','right'),dt);
     const drag=Math.exp(-resistance*dt);m.vx=(m.vx+axis(k,'left','right')*6.4*dt)*drag;m.vz=(m.vz+axis(k,'up','down')*6.4*dt)*drag;
-    const nextX=m.x+m.vx*dt,nextZ=m.z+m.vz*dt;
+    let nextX=m.x+m.vx*dt,nextZ=m.z+m.vz*dt;
+    for(const [x,z] of bumpers){
+      const dx=nextX-x,dz=nextZ-z,distance=Math.hypot(dx,dz);
+      if(distance>=.55||distance===0)continue;
+      const nx=dx/distance,nz=dz/distance;
+      const incoming=m.vx*nx+m.vz*nz;
+      if(incoming<0){
+        m.vx-=1.35*incoming*nx;m.vz-=1.35*incoming*nz;
+        m.notice='That bumper turned the marble. Tilt around it.';
+      }
+      nextX=x+nx*.55;nextZ=z+nz*.55;
+    }
     moveBall(clip(nextX,-3.65,3.65),clip(nextZ,-2.35,2.35));
     if(m.x!==nextX)m.vx=0;
     if(m.z!==nextZ)m.vz=0;
@@ -1406,9 +1530,17 @@ function marble(level){
     const speed=Math.hypot(m.vx,m.vz);
     return ['Your marble',m.ended||speed<.04?'Still':speed<=limit?'Slow enough':'Too fast','Rings reached',m.score+' of '+m.goal];
   };
-  m.draw=p=>{p.tilt((m.tiltX||0)*.09,(m.tiltZ||0)*.09);p.base(8.15,5.45,'#dfbb80','#936c52');
-    for(const x of [-4,4])p.box(x,.18,0,.14,.36,5.44,'#a87f57');
-    for(const z of [-2.64,2.64])p.box(0,.18,z,7.94,.36,.14,'#b48b62');
+  m.draw=p=>{p.tilt((m.tiltX||0)*.09,(m.tiltZ||0)*.09);
+    const [top,trim]=[['#dfbb80','#a87f57'],['#91b1a5','#456e6a'],['#91a9bd','#394e63']][level];
+    p.base(8.15,5.45,top,trim);
+    for(const x of [-4,4])p.box(x,.18,0,.14,.36,5.44,trim);
+    for(const z of [-2.64,2.64])p.box(0,.18,z,7.94,.36,.14,trim);
+    if(level===1)for(let i=-3;i<=3;i++)p.box(i,.013,0,.021,.014,5.1,'#b8cbc1');
+    for(const [x,z] of bumpers){
+      p.drum(x,.055,z,.62,.11,.62,'#4a5d68');
+      p.drum(x,.23,z,.51,.35,.51,'#bd613e');
+      p.drum(x,.41,z,.51,.06,.51,'#ead0a0');
+    }
     for(const [x,z] of holes){p.drum(x,.015,z,.96,.03,.96,'#825f4f');p.drum(x,.034,z,.78,.018,.78,'#38454b');}
     stops.forEach(([x,z],i)=>{
       const color=i===m.score?palette.gold:i<m.score?palette.mint:'#ad966f';
@@ -1502,7 +1634,19 @@ function garden(level){
   };
   m.read=()=>[m.cursor===0?'Left jug · picked':'Left jug',m.jugs[0]+' of '+caps[0]+' liters',m.cursor===1?'Right jug · picked':'Right jug',m.jugs[1]+' of '+caps[1]+' liters'];
   m.draw=p=>{
-    p.base(8.5,5.6,'#aacb94','#9b9b77');
+    p.base(8.5,5.6,['#aacb94','#a2b5a1','#a2aa8b'][level],['#9b9b77','#788d82','#7e8270'][level]);
+    if(!level){
+      for(let i=0;i<6;i++)p.box(-3.63,.17,i*.54-1.48,.08,.31,.07,'#b99869');
+      p.box(-3.63,.23,-.13,.065,.095,2.85,'#c7ac79');
+    }else if(level===2){
+      // The taller containers sit at a bench inside a greenhouse frame.
+      for(const x of [-3.84,3.84]){
+        p.beam([x,.04,-2.33],[x,2.39,-2.33],.09,'#6b8777');
+        p.beam([x,2.39,-2.33],[0,3.28,-2.33],.09,'#6b8777');
+      }
+      for(const y of [.32,1.32,2.33])p.beam([-3.84,y,-2.33],[3.84,y,-2.33],.064,'#87a386');
+      p.box(0,.095,-1.88,4.8,.17,.92,'#745b45');
+    }
     if(level){
       const remaining=(supply-drawnVolume)/supply,x=-3.06,z=-1.55,h=1.6;
       p.drum(x,.16,z,1.08,.25,1.08,'#666f69');
@@ -1663,8 +1807,25 @@ function creek(level){
   m.read=()=>['Arm '+(m.cursor+1)+' of '+booms.length,booms[m.cursor].dir<0?'Points left':'Points right',
     'Bottles in baskets',nets.map(n=>(n.lane===0?'Left':n.lane===4?'Right':'Center')+' '+n.count+'/'+n.capacity).join(' · ')];
   m.draw=(p,t)=>{
-    p.base(8.8,7,palette.water,'#749397');
-    for(const x of [-4,4]){p.box(x,.13,0,.78,.31,6.95,'#789871');p.box(x,.29,.05,.42,.08,6.7,'#acc48c');}
+    p.base(8.8,7,[palette.water,'#639dac','#548c9e'][level],'#749397');
+    for(const x of [-4,4]){
+      p.box(x,.13,0,.78,.31,6.95,['#789871','#8f876e','#6e827e'][level]);
+      p.box(x,.29,.05,.42,.08,6.7,['#acc48c','#baaa82','#9ea59a'][level]);
+      if(level)for(let i=0;i<6;i++){
+        const z=i*1.09-2.75;
+        p.box(x,.35,z,.52,.19,.12,level===2?'#738387':'#a79478');
+      }
+    }
+    if(level===1){
+      p.box(0,.13,3.28,3.81,.27,.38,'#9b7755');
+      for(const x of [-1.59,1.59])p.box(x,.34,3.28,.18,.28,.24,'#b09469');
+    }
+    if(level===2)for(const n of nets){
+      const x=laneX(n.lane);
+      p.box(x,.17,3.08,1.46,.31,.72,'#798984');
+      for(let i=0;i<n.capacity;i++)p.box(x+(i-.5)*.44,.34,3.17,.29,.045,.33,
+        i<n.count?'#82bc9c':'#d5ba73');
+    }
     for(let lane=0;lane<5;lane++)for(let i=0;i<3;i++){
       const x=laneX(lane),z=(i*1.8+(m.reducedMotion?0:t*.48)+lane*.29)%5.45-2.7;
       p.beam([x-.13,.05,z-.13],[x,.05,z],.034,'#b1dfdb');p.beam([x+.13,.05,z-.13],[x,.05,z],.034,'#b1dfdb');
@@ -1706,18 +1867,28 @@ function creek(level){
   resetTrial();return m;
 }
 function solarArray(level){
-  const m=round([24,30,27][level],'J');
-  const daylight=[18,16,16][level],start=-1.05,end=1.05,turnCost=[0,.45,.85][level];
-  const clouds=[[],[[6,9]],[[3,6.2],[9,11.4]]][level];
+  const stages=[
+    {charge:24,day:18,motor:0,clouds:[],top:'#adc594',side:'#8b9d80'},
+    {charge:30,day:16,motor:.45,clouds:[[6,9]],top:'#a8adab',side:'#777f87'},
+    {charge:26,day:16,motor:.85,clouds:[[2.8,6],[9,11.4]],top:'#c7ab86',side:'#967150'}
+  ];
+  const {charge,day:daylight,motor:turnCost,clouds,top,side}=stages[level];
+  const m=round(charge,'J'),start=-1.05,end=1.05;
+  const sunAngle=clock=>{
+    const day=clip(clock/daylight,0,1);
+    // The valley sun moves fastest around noon, between the two shade breaks.
+    const travel=level===2?day+.105*Math.sin(2*Math.PI*day+Math.PI):day;
+    return start+(end-start)*travel;
+  };
   Object.assign(m,{angle:start,orbit:start,clock:0,charge:0,power:2.4,shade:false});
-  m.objective='Point the panel at the sun. Fill the battery by sunset.';
+  m.objective=['Follow the sun. Fill the battery before dark.','Charge on the roof. A cloud will dim the light.','Catch the sunny breaks. The sun moves fastest near the middle.'][level];
   m.batteryPercent=()=>clip(Math.floor(100*m.charge/m.goal),0,100);
   m.progressLabel=()=>'Battery '+m.batteryPercent()+'% full';
   let baseline=0,motorEnergy=0,currentPhase=0,shutdown=0;
   m.settle=dt=>{shutdown=m.reducedMotion?1:Math.min(1,shutdown+dt/.72);};
   m.step=(dt,k)=>{
     dt=Math.min(dt,daylight-m.clock);m.clock+=dt;
-    m.orbit=start+(end-start)*m.clock/daylight;
+    m.orbit=sunAngle(m.clock);
     const old=m.angle;
     m.angle=clip(old+axis(k,'left','right')*1.05*dt,-1.13,1.13);
     m.shade=clouds.some(([a,b])=>m.clock>=a&&m.clock<b);
@@ -1740,7 +1911,26 @@ function solarArray(level){
     return ['Sunlight on panel',light,'Time left',seconds+(seconds===1?' second':' seconds')];
   };
   m.draw=p=>{
-    p.base(8.9,5,'#adc594','#8b9d80');
+    p.base(8.9,5,top,side);
+    if(!level){
+      p.tree(-3.4,-1.35,.82);p.tree(3.67,-1.62,.64);
+      for(let i=0;i<4;i++)p.box(-3.75+i*.44,.13,1.78,.06,.28,.06,'#9c8a68');
+      p.box(-3.09,.21,1.78,1.38,.08,.058,'#c1a984');
+    }else if(level===1){
+      p.box(0,.19,-2.22,8.65,.39,.22,'#626d73');
+      for(const x of [-4.17,4.17])p.box(x,.19,-.60,.20,.39,3.05,'#626d73');
+      for(let i=0;i<7;i++)p.box(i*1.16-3.48,.016,-.16,.026,.02,3.7,'#879397');
+      p.box(-3.19,.48,-1.25,1.08,.86,.80,'#939ea1');p.box(-3.19,.94,-1.25,1.21,.10,.88,'#52646f');
+      for(let i=0;i<5;i++)p.box(-3.52+i*.16,.48,-.843,.048,.42,.025,'#637279');
+    }else{
+      for(const s of [-1,1])for(let i=0;i<3;i++){
+        p.box(s*(3.90+i*.075),.28+i*.55,-1.57,1.18-i*.23,.56,1.48-i*.18,
+          ['#ab7e5d','#ae8b6d','#b89977'][i]);
+      }
+      p.box(0,.027,-.94,5.1,.028,1.07,m.shade?'#856f6a':'#d4b993');
+      p.box(-2.35,.09,1.65,1.47,.16,.64,'#7f765f');
+      for(let i=0;i<4;i++)p.box(-2.86+i*.34,.18,1.65,.14,.034,.58,'#d6b979');
+    }
     const x=Math.sin(m.orbit)*3.25;
     const sunset=m.ended&&!m.won?shutdown:0,y=(1.34+Math.cos(m.orbit)*3.25)*(1-sunset)+.22*sunset;
     p.ball(x,y,-.8,.85,.85,.85,'#ffc04f');
@@ -1751,10 +1941,11 @@ function solarArray(level){
     p.box(0,cy,0,2.73,.14,1.66,m.power>1.9?'#68c4b2':'#416b86',0,0,a);
     p.beam([0,cy,0],[Math.sin(m.angle)*.79,cy+Math.cos(m.angle)*.79,0],.06,'#dfb658');
     for(const [begin,end] of clouds){
-      if(m.clock<begin-.65||m.clock>end+.65)continue;
-      const offset=m.clock<begin?(begin-m.clock)*2.8:m.clock>end?(end-m.clock)*2.8:0;
-      const size=clip(1-Math.abs(offset)/1.82,.01,1);
-      for(let i=-1;i<=1;i++)p.ball(x+offset+i*.36*size,y-.09+.14*(1-Math.abs(i)),-.18,.79*size,.51*size,.39*size,'#b6c5c8');
+      if(m.clock<begin-2.25||m.clock>end+1.35)continue;
+      const offset=m.clock<begin?clip((begin-m.clock)*2.1,0,4.3):m.clock>end?(end-m.clock)*2.1:0;
+      const cloudX=clip(x+offset,-4.0,4.0);
+      for(let i=-1;i<=1;i++)p.ball(cloudX+i*.37,y-.09+.16*(1-Math.abs(i)),-.18,
+        level===2?.87:.79,.52,.42,m.shade?'#8a9ba5':'#b6c5c8');
     }
     for(let i=-2;i<=2;i++){const dx=i*.5;p.box(dx*Math.cos(a)-.09*Math.sin(a),cy+dx*Math.sin(a)+.09*Math.cos(a),0,.035,.023,1.62,'#c5dbd9',0,0,a);}
     for(const z of [-.48,0,.48])p.box(-.09*Math.sin(a),cy+.09*Math.cos(a),z,2.67,.026,.026,'#bbd5d9',0,0,a);
@@ -1783,7 +1974,6 @@ function solarArray(level){
     for(const tx of [2.72,3.23])p.drum(tx,1.02,1.1,.15,.14,.15,'#bd9b63');
     const cut=m.won?shutdown*1.04:0;
     p.beam([2.72,1.13,1.1],[2.72+.51*Math.cos(cut),1.13+.51*Math.sin(cut),1.1],.11,m.won?'#dabe75':'#76988f');
-    p.tree(-3.4,-1.35,.82);
   };return m;
 }
 function fireflies(level){
@@ -1867,15 +2057,21 @@ function fireflies(level){
   m.progressLabel=()=>tested.every(v=>v===null)?'4 wires to check':tested.filter(Boolean).length+' of 4 wires matched';
   m.read=()=>['Firefly that blinked',labels[m.cursor], 'Plug that lit up',labels[wiring[m.cursor]]];
   m.draw=p=>{
-    p.base(8,6.2,'#668f7a','#5d746d');
-    p.box(0,.21,0,1.84,.39,1.52,'#394b50');
+    p.base(8,6.2,['#668f7a','#839881','#666e88'][level],['#5d746d','#5b7566','#525e75'][level]);
+    p.box(0,.21,0,1.84,.39,1.52,level===2?'#35405c':'#394b50');
     if(m.won&&beacon>.002){
       p.drum(0,.4+.28*beacon,0,.18,.56*beacon,.18,'#879a90');
       p.ball(0,.4+.57*beacon,0,.38*beacon,.35*beacon,.38*beacon,'#97d8ac');
     }
     loc.forEach(([x,z],i)=>{
-      const end=plug(i),start=[x,.26,z],bend=[x*.55,.22,z*.55],active=i===m.cursor;
+      const end=plug(i),start=[x,.26,z],active=i===m.cursor;
+      const side=i%2===0?1:-1;
+      const bend=level?[x*.61+side*z*.22,.26+level*.12,z*.61-side*x*.22]:[x*.55,.22,z*.55];
       const wire=active?'#f3cf6b':'#364d4f';
+      if(level){
+        p.drum(bend[0],bend[1]/2,bend[2],.17,bend[1],.17,level===2?'#b1a389':'#8d9077');
+        p.drum(...bend,.21,.08,.21,'#758080');
+      }
       p.beam(start,bend,.085,wire);p.beam(bend,end,.085,wire);
       p.drum(...end,.19,.18,.19,i===selected?'#83cfcf':'#c3ab86');
       for(const s of signals)if(s.id===i&&s.time<.42){
@@ -1904,7 +2100,16 @@ function fireflies(level){
       if(lit)p.ring(x,.46,z,1.44,1.44,.6,palette.gold,-Math.PI/2);
       if(selected===i)p.ring(x,.24,z,1.73,1.73,.6,'#9ae2e3',-Math.PI/2);
     });
-    p.tree(-3,-1.85,1);p.tree(3.1,-1.6,.88);p.tree(-3.35,1.64,.54);
+    if(level===2){
+      for(const [x,z] of [[-3.2,-1.75],[3.15,-1.55],[-3.28,1.63]]){
+        p.box(x,.71,z,.09,1.4,.09,'#4a526b');
+        p.box(x,1.43,z,.29,.23,.29,'#b3a781');
+        p.box(x,1.60,z,.41,.12,.41,'#4a526b');
+      }
+    }else{
+      p.tree(-3,-1.85,1);p.tree(3.1,-1.6,.88);p.tree(-3.35,1.64,.54);
+      if(level===1)for(let i=0;i<8;i++)p.box(i*.78-2.73,.075,-2.42,.66,.14,.29,'#c9a870');
+    }
   };return m;
 }
 function warehouse(level){
@@ -1978,10 +2183,14 @@ function warehouse(level){
   };
   m.read=()=>['Moves used',m.moves+(range?' / '+range:''),'Crate pushes',String(m.pushes)];
   m.draw=p=>{
-    p.base(7.6,7.6,'#a3b7ac','#758c87');
+    p.base(7.6,7.6,['#a3b7ac','#a8b0ae','#869caa'][level],['#758c87','#737f83','#576c7b'][level]);
+    const floorColors=[['#cad6c4','#d6dfce'],['#b3c1bf','#ccd5cd'],['#a3b5c1','#bbc9cd']][level];
     for(let i=0;i<25;i++){const x=(i%5-2)*1.43,z=(Math.floor(i/5)-2)*1.43;
-      p.box(x,.065,z,1.37,.13,1.37,(i%2)?'#cad6c4':'#d6dfce');
-      if(walls.has(i)){p.box(x,.56,z,1.22,1,1.18,'#799297');p.box(x,1.08,z,1.28,.13,1.25,'#526f7e');}
+      p.box(x,.065,z,1.37,.13,1.37,floorColors[i%2]);
+      if(walls.has(i)){
+        p.box(x,.56,z,1.22,1,1.18,'#799297');p.box(x,1.08,z,1.28,.13,1.25,'#526f7e');
+        if(level)for(const y of [.24,.65,.99])p.box(x,y,z+.604,1.20,.085,.036,'#e1b669');
+      }
       const pad=pads.indexOf(i);
       if(pad>=0){
         p.drum(x,.157,z,1.13,.06,1.13,palette.gold);p.ring(x,.197,z,.83,.83,.35,'#916d39',-Math.PI/2);
@@ -1996,6 +2205,8 @@ function warehouse(level){
       const {x,z}=poses[i+1],docked=pads.some(pad=>Math.hypot(x-cellX(pad),z-cellZ(pad))<.07);
       p.crate(x,.2,z,.88,docked?'#86b797':'#d79760');
     });
+    if(level)for(const z of [-3.63,3.63])for(let i=0;i<11;i++)
+      p.box(i*.65-3.25,.027,z,.46,.04,.10,i%2?'#576973':'#c6af74');
     const {x,z}=poses[0];
     p.kart(x,.14,z,'#66acb7');p.beam([x+.26,.68,z+.24],[x+.26,1.02,z+.24],.045,palette.ink);p.ball(x+.26,1.06,z+.24,.14,.14,.14,palette.gold);
   };return m;
@@ -2060,7 +2271,16 @@ function circuit(level){
   m.progressLabel=()=>m.bulbLit?'Lamp on!':tiles.length===1?'Lamp off':aligned()+' of '+tiles.length+' wires lined up';
   m.read=()=>['Battery','Ready','Lamp',m.bulbLit?'On':'Off'];
   m.draw=p=>{
-    p.base(7.38,level===2?6.42:4.74,'#416a69','#385759');
+    p.base(7.38,level===2?6.42:4.74,['#416a69','#50677d','#4c5d70'][level],'#385759');
+    if(level)for(const x of [-3.48,3.48])for(const z of [-1.92,1.94]){
+      p.drum(x,.045,z,.24,.10,.24,'#aa9d78');p.box(x,.102,z,.15,.021,.026,'#516067');
+    }
+    if(level===2){
+      // The crosspiece occupies the center, so the circuit has to turn around it.
+      p.box(0,.24,-1.29,1.19,.46,.93,'#3b4c62');
+      p.box(0,.49,-1.29,1.24,.08,1.0,'#6b7f90');
+      for(let i=0;i<5;i++)p.box(i*.21-.42,.538,-1.29,.08,.036,.55,'#a09270');
+    }
     const wire=m.bulbLit?'#ffd369':'#e2ac68',point=([x,z],y=.28)=>[x,y,z];
     const towards=(a,b,d)=>{const [x,z]=unit(a,b);return [a[0]+x*d,a[1]+z*d];};
     for(let i=0;i<loop.length-1;i++){
@@ -2117,7 +2337,8 @@ function parcelLine(level){
   m.notice='Choose a bin layout, then start the belt.';
   const bin=lane=>(lane-m.layout+3)%3;
   let phase=m.layout,layoutStart=phase,layoutEnd=phase,layoutTime=.42;
-  let chute=1,chuteStart=1,chuteTime=.18,drop=null,beltOffset=0;
+  let chute=1,chuteStart=1,chuteTime=.18,drop=null,beltOffset=0,waiting=0;
+  const jamTime=3.5;
   const counts=[0,0,0],dropTime=.48;
   m.settle=dt=>{
     layoutTime=m.reducedMotion?.42:Math.min(.42,layoutTime+dt);
@@ -2152,11 +2373,17 @@ function parcelLine(level){
     if(m.belt<1)return;
     const item=order[m.index];
     if(m.travel>limit){m.settleFor=.42;m.end(false,'The chute used '+m.travel+' of '+limit+' allowed moves. Put a frequently visited bin in the middle.');return;}
-    if(bin(m.lane)!==item){m.notice=names[item]+' waiting. Aim at its bin.';return;}
+    if(bin(m.lane)!==item){
+      waiting+=dt;
+      if(level===2&&waiting>=jamTime){
+        m.settleFor=.42;m.end(false,'The belt jammed. Aim while the next shape is on its way.');return;
+      }
+      m.notice=names[item]+' waiting. Aim at its bin.';return;
+    }
     if(chuteTime<.18||layoutTime<.42)return;
     m.last=m.lane;
     if(!m.reducedMotion)drop={time:0,type:item,slot:counts[item],lane:m.last};
-    counts[item]++;m.belt=0;m.index++;m.point(names[item]+' sorted.');
+    counts[item]++;m.belt=0;waiting=0;m.index++;m.point(names[item]+' sorted.');
     if(m.won){
       m.settleFor=dropTime;
       m.notice='Batch delivered within the travel limit.';
@@ -2169,9 +2396,21 @@ function parcelLine(level){
     ['Shape order',order.map(i=>icons[i]).join(' '),'Moves allowed',String(limit)];
   const shape=(p,n,x,y,z,s)=>{const fn=['box','ball','cone'][n];p[fn](x,y,z,s,s,s,colors[n]);};
   m.draw=(p,t)=>{
-    p.base(8.3,8.25,'#c1c9b4','#889a8b');
+    p.base(8.3,8.25,['#c1c9b4','#a9b7b2','#8d9ba7'][level],['#889a8b','#718385','#626f7d'][level]);
     p.box(0,.54,-1.2,1.47,.55,4.1,'#4b6670');
     for(let i=0;i<10;i++)p.box(0,.84,-3.2+i*.41+beltOffset,1.37,.045,.08,'#849ba0');
+    if(level)for(const side of [-1,1]){
+      p.box(side*.77,.92,-1.32,.12,.15,3.85,'#71888c');
+      for(let i=0;i<6;i++)p.box(side*.84,.18,-3.05+i*.72,.22,.12,.25,'#d8b971');
+    }
+    if(level===2){
+      p.box(-1.22,.70,.70,.15,1.4,.15,'#536674');
+      p.box(-1.22,1.42,.70,.53,.25,.26,'#455766');
+      for(let i=0;i<3;i++)p.ball(-1.39+i*.17,1.44,.83,.13,.13,.09,
+        waiting>jamTime*(i+1)/4?'#fda550':'#77998f');
+      p.box(1.32,.23,-.80,.88,.45,1.64,'#637587');
+      for(let i=0;i<4;i++)p.box(1.65,.28+i*.08,.024,.115,.035,.037,'#cbb281');
+    }
     const x=(chute-1)*2.4;
     p.beam([0,.68,.85],[x,.4,2.05],.48,'#d6ab6a');
     p.box(0,.13,2.47,6.78,.12,.21,'#778584');
@@ -2262,10 +2501,23 @@ function balance(level){
   };
   m.read=()=>['Blue weights',(matched?.loads??loads()).map(([count,mark])=>stackLabel(count,mark)).join(', '),'Orange weights',stackLabel(matched?.weight??m.weight,matched?.slot??m.slot)];
   m.draw=p=>{
-    p.base(9,4.6,'#c6d2b8','#8fa28c');p.cone(0,.75,0,1.65,1.5,1.48,'#68909a');const a=m.tilt;
+    p.base(9,4.6,['#c6d2b8','#c7b497','#a0b0bd'][level],['#8fa28c','#89765e','#647786'][level]);
+    if(level===0)p.cone(0,.75,0,1.65,1.5,1.48,'#68909a');
+    else{
+      p.box(0,.15,0,1.44,.29,1.25,'#4a6676');
+      for(const side of [-1,1]){
+        p.beam([side*.62,.24,level===2?-.32:0],[0,1.48,0],.18,'#6f8792');
+        if(level===2)p.beam([side*.62,.24,.49],[0,1.48,0],.13,'#ad946b');
+      }
+    }
+    const a=m.tilt;
     const at=(x,h)=>[x*Math.cos(a)-h*Math.sin(a),1.5+x*Math.sin(a)+h*Math.cos(a)];
     p.box(0,1.5,0,8.2,.24,.8,'#b0835e',0,0,a);
     for(let n=-4;n<=4;n++){const [x,y]=at(n*.88,.14);p.box(x,y,0,.052,.025,.77,'#fbe3a6',0,0,a);}
+    if(level===2)for(const [,arm] of (matched?.loads??loads())){
+      const place=at(-arm*.88,.14);
+      p.box(place[0],place[1],.30,.57,.023,.115,'#8cb9ca',0,0,a);
+    }
     p.box(-3.85+.365*(discCount-1),.09,-1.45,discCount*.73+.1,.18,.85,'#818a7d');
     for(let i=0;i<discCount;i++){
       const [x,y,z,angle]=m.reducedMotion?coinPose(stacks.get(loads())[i],i):leftDiscs[i];
@@ -2294,7 +2546,7 @@ const questGames=[
   challenge('ferry','Cargo Balance',0,'Mechanical Engineering','Keep the boat steady as you load it.','Tap a spot to load a crate. Tap a crate and another spot to move it. Then tap Sail.','A crate near an end tips the boat more than the same crate near the center.',{left:'Previous spot',right:'Next spot',act:'Load or move',test:'Sail'},ferry,{camera:[1.3,7.9,13],aim:1,frame:3.6,width:5.1}),
   challenge('lander','Moon Landing',0,'Aeronautical and Astronautical Engineering','Cancel drift and soften touchdown on limited fuel.','Steer over the pad and fire the opposite side jet to brake. Hold thrust to slow your descent below 1 m/s.','Thrusters change velocity. In a vacuum, coasting preserves sideways speed and gravity keeps accelerating the lander downward.',{left:'Steer left',right:'Steer right',act:'Thrust'},moonLander,{camera:[1,4.5,13],aim:1.65}),
   challenge('construction','Steel Frame Challenge',1,'Construction Engineering','Use cables to keep a building steady.','Tap a space to change its cable. Match the slant to the arrows, then test the frame.','A sideways push makes one cable pull tight. The floor below also carries the push from above.',{...dpad,act:'Change cable',test:'Test frame'},tower,{camera:[1.8,3.7,13],aim:1.65,frame:3.55,width:5.25,levelCount:4}),
-  challenge('bridge','Span Works',1,'Civil Engineering','Help a cart cross the bridge using as few braces as possible.','Tap a section to add a brace. Each gold block needs one. Use both slants where you need two.','A slanted brace makes triangles inside the bridge. Triangles help the bridge hold its shape.',{up:'╱ Brace',down:'╲ Brace',left:'Section left',right:'Section right',act:'Add or remove',test:'Test bridge'},bridgeSpan,{camera:[.6,3.8,13],aim:1.45,frame:2.7,width:4.9}),
+  challenge('bridge','Span Works',1,'Civil Engineering','Help a cart cross the bridge using as few braces as possible.','Tap a section to add a brace. Match the gold marks. Use both slants for an X.','A slanted brace makes triangles inside the bridge. Triangles help the bridge hold its shape.',{up:'╱ Brace',down:'╲ Brace',left:'Section left',right:'Section right',act:'Add or remove',test:'Test bridge'},bridgeSpan,{camera:[.6,3.8,13],aim:1.45,frame:2.7,width:4.9}),
   challenge('train-yard','Boiler Rail Yard',1,'Mechanical Engineering','Lay a track to the flag and pick up crates.','Turn the rails until their ends line up. A gold lever can send the train down a different track.','A train follows the joined rails. A switch can send it past a waiting crate.',{...dpad,act:'Turn track',test:'Send train'},railYard,{camera:[.3,9.6,10],frame:3.4,width:4.8,grid:[4,3,1.75,.18]}),
   challenge('marble','Marble Brake Lab',1,'Mechanical Engineering','Tilt the board and slow the marble inside the gold rings.','Tilt toward the gold ring. Tilt the other way to slow down. The blue dot shows where the marble might stop.','A marble rolls farther on a smoother board. Tilt back early to slow it down.',dpad,marble,{camera:[1,10,10]}),
   challenge('garden','Garden Measures',2,'Agricultural Engineering','Measure water for the plants.','Fill a jug or pour into the other one. Each mark means one liter.','When one jug fills up, the rest stays in the other jug. The marks show how much.',{left:'Left jug',right:'Right jug',act:'Fill jug',test:'Pour',down:'Empty jug'},garden),
@@ -2306,3 +2558,21 @@ const questGames=[
   challenge('factory','Parcel Junction',3,'Industrial Engineering','Sort each shape into its matching bin.','Move the bins, start the belt, and aim the slide. Each space you move the slide counts as one move.','Shapes that come one after the other are quicker to sort when their bins sit side by side.',{left:'Aim left',right:'Aim right',act:'Move bins',test:'Start belt'},parcelLine,{camera:[1.6,9,12]}),
   challenge('balance','Balance Bench',3,'Mechanical Engineering','Help the beam sit level by moving its weights.','Slide the orange stack or change how many weights it holds. Test the beam to see which side tips.','A weight tips the beam more when it sits farther from the middle.',{left:'Slide in',right:'Slide out',up:'Add weight',down:'Remove weight',act:'Test balance'},balance,{camera:[1,5.5,13]})
 ];
+const questLevelNames={
+  racecar:boilerKartCourses.map(course=>course.name),
+  flight:['Park Throw','Windy Field','Gust Zone'],
+  ferry:['Harbor Practice','Freight Dock','Two Stops'],
+  lander:['Practice Pad','Moon Base','Rock Ledge'],
+  construction:['One Floor','Two Floors','Push Both Ways','Delivery Site'],
+  bridge:['Creek Cart','Quarry Crossing','Harbor Haul'],
+  'train-yard':['First Run','One Pickup','Freight Run'],
+  marble:['Wood Board','Smooth Board','Bumper Board'],
+  garden:['Garden Tap','Rain Tank','Greenhouse'],
+  water:['Pond Outlet','Canal Basket','Split Catch'],
+  solar:['Sunny Field','Cloudy Roof','Shady Valley'],
+  fireflies:['First Flash','Crossed Wires','Night Station'],
+  rover:['Practice Bay','Loading Dock','Storage Maze'],
+  circuit:['One Wire','Two Wires','Corner Loop'],
+  factory:['Practice Belt','Fast Belt','Jam Watch'],
+  balance:['Bench Scale','Load Test','Double Load']
+};

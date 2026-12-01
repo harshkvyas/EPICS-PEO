@@ -66,7 +66,7 @@
     stop(Boolean(previous));lastGame=game.id;
     const model=game.create(level),held=new Set(),pointers=new Map(),keyboard=new Set(),taps=new Map();
     const isKart=game.id==='racecar';
-    const levelName=n=>(isKart?(n+1)+' · '+boilerKartCourses[n].name:'Level '+(n+1)+' of '+levels.length)+(wins.has(n)?' ✓':'');
+    const levelName=n=>(n+1)+' · '+questLevelNames[game.id][n]+(wins.has(n)?' ✓':'');
     if(bowHeavy){
       model.reducedMotion=true;
       for(const bay of [2,3]){model.cursor=bay;model.input('act');}

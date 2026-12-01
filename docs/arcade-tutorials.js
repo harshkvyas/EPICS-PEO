@@ -21,7 +21,7 @@ const questTutorials = {
     {text:'Test the frame and watch the roof.',keys:['test'],accept:m=>Boolean(m.run)}
   ],
   bridge: [
-    {text:'Put a brace in a section with a gold block.',keys:['act']},
+    {text:'Put a brace where you see gold.',keys:['act']},
     {text:'Test the bridge with the cart.',keys:['test']}
   ],
   'train-yard': [
@@ -100,21 +100,26 @@ const questCoaches = {
       'Out of lives. Brake before the tight turns.'
   },
   flight:{
-    goal:level=>'Fold your plane and fly past the '+[6,9,12][level]+'-meter flag.',
+    goal:level=>[
+      'Fold your plane and fly past the flag.',
+      'Fly past the flag with wind blowing toward you.',
+      'Fly through the strong gusts and past the flag.'
+    ][level],
     react(m,event,level){
       const short=/^(\d+(?:\.\d+)?) m!/.exec(m.notice);
       if(event==='feedback'&&short){
         const [,speed]=m.read()[1].split(' at ');
         const next=parseFloat(speed)<16?'Try a faster throw.':parseFloat(m.read()[1])>40?'Lower your throwing angle.':'Raise your throwing angle.';
         const target=[6,9,12][level];
-        if(Number(short[1])>=target)return 'Just shy of the '+target+'-meter flag. '+next;
-        return 'You flew '+short[1]+' meters. Aim for '+target+' meters. '+next;
+        if(Number(short[1])>=target)return 'Just shy of the flag! '+next;
+        return 'You flew '+short[1]+' meters. '+next;
       }
       if(event==='act')return m.foldCount()>0?'Add another fold, or throw to see how it flies.':'Draw a fold, or throw this preset.';
       if(event==='test')return 'Watch where the nose touches down.';
       return '';
     },
-    win:m=>'Your plane flew '+m.read()[3]+'. Folded-up wings catch less air here.',
+    win:(m,level)=>level?'You made it through the wind. A fold can help your plane push through the air.':
+      'Your plane flew '+m.read()[3]+'. Folded-up wings catch less air here.',
     lose:()=> 'Try a faster throw at the same angle.'
   },
   ferry:{
@@ -127,7 +132,7 @@ const questCoaches = {
     goal:level=>[
       'Land gently on the pad.',
       'Slow your sideways slide before touching the pad.',
-      'Land gently with little fuel. Use short bursts to slow down.'
+      'Fly past the rock ledge. Then land gently on the pad.'
     ][level],
     react(m,event){
       if(m.ended)return '';
@@ -140,6 +145,7 @@ const questCoaches = {
     },
     win:()=> 'You slowed both your fall and your sideways drift.',
     lose(m,level){
+      if(m.notice.startsWith('Hit the rock'))return 'Fly right past the ledge before you drop.';
       if(m.notice.startsWith('Hard landing'))return 'You landed too fast. Tap Thrust a little earlier.';
       if(m.notice.startsWith('Sideways'))return 'You slid on landing. Tap Steer '+(m.vx>0?'left':'right')+' before touchdown.';
       if(m.notice.startsWith('Missed'))return 'You missed the pad. Steer '+(m.x<1.65+level*.28?'right':'left')+' toward it sooner.';
@@ -173,18 +179,14 @@ const questCoaches = {
     lose:()=> 'Look for the leaning floor. Change one cable there.'
   },
   bridge:{
-    goal:level=>[
-      'Brace the first section so the cart can cross.',
-      'Brace the first two sections so the cart can cross.',
-      'Brace every section. The middle needs two braces.'
-    ][level],
+    goal:(level,m)=>m.objective,
     react:(m,event)=>{
       if(event==='feedback')return m.notice;
       if(event==='left'||event==='right')return 'You picked the '+m.read()[3]+' section.';
       return '';
     },
-    win:()=> 'Your braces made triangles that held the cart up.',
-    lose:()=> 'Count the gold blocks in the section where the cart stopped.'
+    win:m=>m.takeaway,
+    lose:()=> 'Match the gold marks where the cart stopped.'
   },
   'train-yard':{
     goal:level=>[
@@ -201,6 +203,7 @@ const questCoaches = {
     react:(m,event)=>{
       if(event==='point')return 'You slowed down inside the ring. Find the next one.';
       if(event==='feedback'&&m.notice.startsWith('Too fast'))return 'Too fast! Tilt the other way before the ring.';
+      if(event==='feedback'&&m.notice.startsWith('That bumper'))return m.notice;
       return '';
     },
     win:()=> 'Tilting back slowed the marble enough for the cup to catch it.',
@@ -270,16 +273,16 @@ const questCoaches = {
     lose(){return 'Follow a missed bottle. Try turning the arm it passed.';}
   },
   solar: {
-    goal(level){return level?'Fill the battery by sunset. Each turn uses a little charge.':'Point the panel at the sun. Fill the battery by sunset.';},
+    goal:(level,m)=>m.objective,
     react(m,event,level){
       if(m.ended||!['left','right','point'].includes(event))return '';
       if(!m.shade&&event==='point'&&m.score%5!==0)return '';
-      if(m.shade)return 'A cloud blocks some sunlight. The battery fills more slowly.';
+      if(m.shade)return level===2?'The cloud blocks light. Get ready for the next sunny break.':'The cloud blocks light, so the battery fills more slowly.';
       const gap=m.orbit-m.angle;
       if(Math.abs(gap)>.26)return 'The sun is farther '+(gap>0?'right':'left')+'. Tilt toward it.';
       return level?'The panel faces the sun. Let it charge before turning again.':'The panel faces the sun. Watch the battery fill.';
     },
-    win(m,level){return level?'You kept the panel facing the sun while it charged.':'Facing the sun helped your panel fill the battery.';},
+    win(m,level){return level===2?'Catching the sunny breaks gave your battery the charge it needed.':'Facing the sun helped your panel fill the battery.';},
     lose(m){return 'Your battery reached '+m.batteryPercent()+'%. Try following the sun earlier.';}
   },
   fireflies: {
@@ -306,7 +309,8 @@ const questCoaches = {
     win:m=>m.takeaway
   },
   factory: {
-    goal(level,m){return 'Sort '+m.goal+' shapes in '+[7,6,8][level]+' moves or fewer.';},
+    goal(level,m){return level===2?'Aim early so the belt keeps moving. Sort all '+m.goal+' shapes in 8 moves.':
+      'Sort '+m.goal+' shapes in '+[7,6][level]+' moves or fewer.';},
     react(m,event,level){
       if(m.ended)return '';
       if(!m.running){
@@ -323,6 +327,7 @@ const questCoaches = {
       return '';
     },
     win(m){return 'Your bin order helped you sort every shape in '+m.travel+' moves.';},
-    lose(){return 'Put a shape you see often in the middle to shorten trips.';}
+    lose(m){return m.notice.startsWith('The belt jammed')?'Look at the next shape and aim before it reaches the slide.':
+      'Put a shape you see often in the middle to shorten trips.';}
   }
 };
