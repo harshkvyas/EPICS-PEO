@@ -19,7 +19,7 @@ const boilerKartCourses=[
   {name:'Campus Loop',lanes:[0,0,-1,0,1,1,0,-1],radii:[20,30,12,30,12,30,12,30],wet:[],hazards:{},
     grass:'#a2bb8b',road:'#414b50',shoulder:'#c9b291',curb:'#d67e52',building:'#c7a577'},
   {name:'Rain Run',lanes:[0,-1,0,1,-1,-1,0,1,0,-1],radii:[20,12,20,12,20,30,12,30,20,12],
-    seconds:24,wet:[1,2,4,6,8],hazards:{1:['puddle',0],3:['tires',0],5:['puddle',1],7:['tires',-1],8:['puddle',0]},
+    seconds:27,wet:[1,2,4,6,8],hazards:{1:['puddle',0],3:['tires',0],5:['puddle',1],7:['tires',-1],8:['puddle',0]},
     grass:'#76998b',road:'#414d55',shoulder:'#90ac9e',curb:'#d7a054',building:'#829caa'},
   {name:'Foundry Final',lanes:[1,0,-1,1,0,-1,1,-1,0,1,0,-1],radii:[20,12,8,20,12,8,20,12,8,30,12,8],
     seconds:28,wet:[2,5,8,11],hazards:{1:['tires',1],2:['sweeper',0],4:['puddle',0],6:['sweeper',1],7:['tires',0],8:['puddle',0],10:['sweeper',-1]},
@@ -31,7 +31,7 @@ function pitLane(level){
   const m=round(lanes.length,'gates');
   const deadline=course.seconds??Infinity;
   const maxLives=3;
-  Object.assign(m,{lane:0,x:0,dist:0,passed:0,bumps:0,lives:maxLives,speed:8,elapsed:0,engine:'stock',wing:'low',finish:null});
+  Object.assign(m,{lane:0,x:0,dist:0,passed:0,bumps:0,lives:maxLives,speed:8,elapsed:0,engine:'stock',wing:'low',finish:null,splash:0});
   m.fitParts=(engine,wing)=>{
     if(m.elapsed||m.ended)return;
     m.engine=engine==='sprint'?'sprint':'stock';
@@ -39,12 +39,14 @@ function pitLane(level){
   };
   const maxSpeed=()=> (m.engine==='sprint'?14.2:12)-(m.wing==='high'?1.3:0);
   const gripLimit=bend=>bend.limit*(m.wing==='high'?1.18:1);
+  const postedLimit=limit=>(Math.floor(limit*10)/10).toFixed(1)+' m/s';
   m.progressLabel=()=>m.score+' / '+m.goal+' gates · '+m.lives+(m.lives===1?' life':' lives');
   m.objective=['Clear eight gates and cross the finish line.','Beat the rain, ten gates, and the '+deadline+'-second clock.','Clear twelve gates and reach the finish in '+deadline+' seconds.'][level];
   const gateSpacing=16,worldScale=.38,laneWidth=1.43,roadHalf=2.22;
   const runout=5,finishLine=lanes.length*gateSpacing+runout,celebrateFor=1.70;
   const stands=[[8,1],[Math.round(lanes.length*.42)*gateSpacing-3,-1],[finishLine-5,-1],[finishLine+1,1]];
   const hazardAt=7.2,hazardNames={puddle:'Puddle',tires:'Tire stack',sweeper:'Sweeping barrier'};
+  const puddleHalfWidth=.60,puddleHalfLength=1.60,splashTime=.26;
   const lane=i=>lanes[i%lanes.length];
   function advance({x,z,heading},length,curve=0){
     if(!curve)return {x:x+Math.sin(heading)*length,z:z-Math.cos(heading)*length,heading};
@@ -62,7 +64,7 @@ function pitLane(level){
     const start=end;
     const bend=advance(start,entry);
     end=advance(bend,gateSpacing-entry,curve);
-    const friction=wet?(level===2?.43:.48):.82;
+    const friction=wet?(level===2?.43:.58):.82;
     return {start,bend,curve,entry,severity,wet,hazard,limit:curve?Math.sqrt(friction*9.81*radius):Infinity};
   });
   const turn=i=>track[Math.min(i,track.length-1)];
@@ -76,11 +78,14 @@ function pitLane(level){
   m.roadCue=()=>{
     if(m.skid||m.ended)return '';
     if(m.score===m.goal)return 'Finish line ahead';
+    if(m.splash>0)return 'Splash! Slowing down';
     const hazard=m.nextHazard();
-    if(hazard&&hazard.meters<3.5)return hazardNames[hazard.type]+' ahead';
+    if(hazard&&hazard.meters<3.5&&hazard.type!=='puddle')return hazardNames[hazard.type]+' ahead';
     const current=turn(m.passed),next=track[m.passed+1];
     const bend=next?.severity>=2&&m.dist*4>=10&&(current.severity<2||m.speed<=gripLimit(current))?next:current;
     const limit=gripLimit(bend);
+    if(level===1&&bend.wet&&limit<maxSpeed())
+      return 'Wet '+(bend.curve<0?'left':'right')+' · '+(m.speed>limit?'Brake to ':'Max ')+postedLimit(limit);
     if(bend.severity>=2){
       const name=bend.severity===3?'Sharp':'Tight';
       return name+(bend.curve<0?' left':' right')+(m.speed>limit+.10?' · Brake':'');
@@ -137,7 +142,7 @@ function pitLane(level){
     flagTime=Math.min(.64,flagTime+dt);
   };
   function crash(why,side,cone,gate,obstacle,atGate=false){
-    m.bumps++;m.lives--;cornerRisk=0;
+    m.bumps++;m.lives--;cornerRisk=0;m.splash=0;
     const at=progress(),edge=(m.passed+1)*gateSpacing;
     const resetAt=atGate?edge-4.1:Math.min(at+skidTravel,edge-.7);
     m.skid={time:0,cone,side,at,resetAt,gate,rollout:atGate?at+3.1:resetAt};
@@ -164,15 +169,16 @@ function pitLane(level){
       return;
     }
     const braking=keys.has('act');
+    m.splash=Math.max(0,m.splash-dt);
     m.speed=clip(m.speed+dt*(braking?-6.8:m.engine==='sprint'?4.25:2.8),4,maxSpeed());
     brake=braking;
     if(!m.reducedMotion)wheelAngle=(wheelAngle+m.speed*dt*2.5)%(2*Math.PI);
     m.elapsed+=dt;
     if(m.elapsed>deadline){m.end(false,'Time ran out. Release the brake on straights to build speed.');return;}
     m.x+=(m.lane*1.8-m.x)*(1-Math.exp(-8*dt));
-    const travel=dt*m.speed/4,previous=m.dist*4;
+    const previous=m.dist*4;
     if(m.passed===track.length){
-      m.dist=Math.min(runout/4,m.dist+travel);
+      m.dist=Math.min(runout/4,m.dist+dt*m.speed/4);
       if(m.dist<runout/4)return;
       m.finish={time:0};
       m.settleFor=celebrateFor;
@@ -182,28 +188,43 @@ function pitLane(level){
       return;
     }
     const bend=turn(m.passed),limit=gripLimit(bend),gate=m.passed;
-    m.dist+=travel;
+    const type=bend.hazard?.[0];
+    if(type==='puddle'){
+      const across=(m.x-bend.hazard[1]*1.8)*laneWidth/(1.8*puddleHalfWidth);
+      const down=(previous+dt*m.speed/2-hazardAt)/puddleHalfLength;
+      // The visible ellipse is also the contact patch. Water costs speed,
+      // while steering and lives stay under the normal road rules.
+      if(across*across+down*down<=1){
+        if(!m.splash)m.notice='Splash! The puddle slowed you down.';
+        m.splash=splashTime;
+        m.speed=Math.max(4,m.speed-dt*(2+.86*m.speed));
+      }
+    }
+    m.dist+=dt*m.speed/4;
     const along=m.dist*4;
-    if(bend.hazard&&previous<hazardAt&&along>=hazardAt){
-      const [type]=bend.hazard,blocked=hazardLane(bend.hazard,m.elapsed,gate)*1.8;
-      if(near(m.x,blocked,type==='puddle'?.89:.98)&&(type!=='puddle'||m.speed>7.4)){
-        const why=type==='puddle'?'Slid through a puddle.':type==='tires'?'Hit a tire stack.':'Hit the sweeping barrier.';
-        crash(why,Math.sign(m.x-blocked)||-Math.sign(bend.curve)||1,undefined,gate,type!=='puddle');
+    if(type&&type!=='puddle'&&previous<hazardAt&&along>=hazardAt){
+      const blocked=hazardLane(bend.hazard,m.elapsed,gate)*1.8;
+      if(near(m.x,blocked,.98)){
+        const why=type==='tires'?'Hit a tire stack.':'Hit the sweeping barrier.';
+        crash(why,Math.sign(m.x-blocked)||-Math.sign(bend.curve)||1,undefined,gate,true);
         return;
       }
     }
     // Keep the braking window long enough to react to the approach signs.
-    const tooFast=bend.curve&&along>=Math.max(bend.entry,6.5)&&m.speed>limit+.20;
-    cornerRisk=clip(cornerRisk+dt*(tooFast?1:-2),0,.29);
-    m.phaseLabel=cornerRisk>.10?'Slow down!':'';
-    if(cornerRisk>=.29&&along<gateSpacing){
+    const grace=bend.wet&&level===1?.52:.29;
+    const tooFast=!m.splash&&bend.curve&&along>=Math.max(bend.entry,6.5)&&m.speed>limit+(bend.wet?.42:.20);
+    cornerRisk=clip(cornerRisk+dt*(tooFast?1:-2),0,grace);
+    m.phaseLabel=m.splash?'Splash!':cornerRisk>.10?'Brake now!':'';
+    if(cornerRisk>=grace&&along<gateSpacing){
       crash(bend.wet?'Slid on the wet bend.':'Ran wide on the bend.',-Math.sign(bend.curve),undefined,gate);
       return;
     }
     if(m.dist<4)return;
     const openLane=lane(m.passed),{wet,curve}=bend,onLine=near(m.x,openLane*1.8,.72);
     cornerRisk=0;
-    if(onLine&&m.speed<=limit+.015){
+    // A wet turn uses sustained overspeed throughout. Passing the cones alone
+    // cannot start an extra skid without the same visible warning.
+    if(onLine&&(wet||m.speed<=limit+.015)){
       m.dist-=4;m.passed++;
       flagTime=0;
       if(m.passed===track.length){
@@ -213,7 +234,7 @@ function pitLane(level){
     }else{
       const cone=[-1,0,1].find(l=>l!==openLane&&near(m.x,l*1.8,.72));
       const side=onLine&&curve?-Math.sign(curve):Math.sign(m.x-openLane*1.8)||1;
-      crash(!onLine?'Missed the open lane.':wet?'Slid on the wet bend.':'Ran wide on the bend.',side,cone,gate,false,true);
+      crash(!onLine?'Missed the open lane.':'Ran wide on the bend.',side,cone,gate,false,true);
     }
   };
   m.read=()=>{
@@ -221,7 +242,7 @@ function pitLane(level){
     if(m.passed===track.length)return ['Speed',m.speed.toFixed(1)+' m/s','Next','Finish line'];
     const bend=turn(m.passed),limit=gripLimit(bend),hazard=m.nextHazard();
     const line=['Left','Middle','Right'][lane(m.passed)+1];
-    const pace=limit>=maxSpeed()?'Full speed':(Math.floor(limit*10)/10)+' m/s or less';
+    const pace=limit>=maxSpeed()?'Full speed':postedLimit(limit)+' or less';
     return ['Speed',Number(m.speed.toFixed(1))+' m/s'+(level?', '+Math.max(0,Math.ceil(deadline-m.elapsed))+' seconds left':''),line+' gate, '+(bend.wet?'wet':'dry'),pace+(hazard?' · '+hazardNames[hazard.type]+' ahead':'')];
   };
   m.draw=(p,time=0)=>{
@@ -323,8 +344,8 @@ function pitLane(level){
         const bump=hit?impact.side*.46*(skid?.gate===i?smooth(clip(u/.45,0,1)):1):0;
         const center=hazardLane(bend.hazard,m.elapsed,i)*laneWidth+bump;
         if(type==='puddle'){
-          p.drum(...offset(pose,center,.050),1.18,.023,1.23,'#293e57',0,yaw);
-          p.drum(...offset(pose,center+.06,.063),.92,.015,.99,'#6ba3b8',0,yaw);
+          p.drum(...offset(pose,center,.052),puddleHalfWidth*2,.026,puddleHalfLength*2*worldScale,'#83c4ce',0,yaw);
+          p.drum(...offset(pose,center,.064),1.02,.016,1.02,'#477d9e',0,yaw);
           p.box(...offset(pose,center-.22,.075),.33,.009,.062,'#c1dae4',0,yaw,-.02);
         }else if(type==='tires'){
           for(let h=0;h<3;h++){
@@ -392,6 +413,11 @@ function pitLane(level){
     p.kart(x,y,z,m.engine==='sprint'?'#d3a346':'#d66845',yaw);
     const back=Math.cos(yaw),sideways=Math.sin(yaw);
     const kartPoint=(dx,dy,dz)=>[x+dx*back+dz*sideways,y+dy,z-dx*sideways+dz*back];
+    if(m.splash>0&&!m.reducedMotion)for(const side of [-1,1])for(let n=0;n<4;n++){
+      const f=(m.elapsed*3.2+n*.25)%1,amount=m.splash/splashTime;
+      const s=.11*amount*(1-f)+.03;
+      p.ball(...kartPoint(side*(.52+.64*f),.13+amount*.96*f*(1-f),.25+.62*f),s,s,s,'#b6e4e9');
+    }
     p.box(...kartPoint(0,.415,-.39),.49,.062,.34,'#f2deae',0,yaw);
     p.box(...kartPoint(0,.449,-.4),.14,.013,.21,'#303637',0,yaw);
     p.box(...kartPoint(0,.365,.48),.34,.26,.36,m.engine==='sprint'?'#a3b2b6':'#444b4a',0,yaw);

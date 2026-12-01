@@ -40,8 +40,8 @@ test('turn cues distinguish a sweep, tight right, and sharp left before entry', 
 test('the same wet corner passes at low speed and skids wide at full speed', () => {
   function crossAt(speed, keys) {
     const kart = boilerKart.create(2);
-    Object.assign(kart, {passed:2, dist:3.997, lane:-1, x:-1.8, speed});
-    kart.step(1 / 60, new Set(keys));
+    Object.assign(kart, {passed:2, dist:2.25, lane:-1, x:-1.8, speed});
+    for(let i=0;i<130&&!kart.skid&&!kart.score;i++)kart.step(1/60,new Set(keys));
     return kart;
   }
   assert.equal(crossAt(5, ['act']).score, 1);
@@ -94,19 +94,37 @@ test('Sprint accelerates faster and the high wing trades speed for corner grip',
   assert.equal(wing.wing, 'high');
 });
 
-test('later courses add moving hazards and puddles reward braking', () => {
+test('puddles visibly slow the kart at any speed without taking a life', () => {
+  for(const speed of [5,7.39,7.41,10,12]){
+    const wet=boilerKart.create(1),dry=boilerKart.create(1);
+    Object.assign(wet,{passed:5,dist:1.799,lane:1,x:1.8,speed});
+    Object.assign(dry,{passed:5,dist:1.799,lane:-1,x:-1.8,speed});
+    for(const kart of [wet,dry])kart.step(1/60,new Set());
+    assert.ok(wet.speed<dry.speed);
+    assert.equal(wet.lives,3);
+    assert.ok(!wet.skid);
+    assert.match(wet.roadCue(),/Splash/);
+    assert.equal(dry.splash,0);
+    wet.input('left');
+    assert.equal(wet.lane,0);
+  }
+});
+
+test('Rain Run previews wet speed and forgives a brief overspeed at the gate', () => {
+  const kart=boilerKart.create(1);
+  Object.assign(kart,{passed:1,dist:.1,speed:11});
+  assert.equal(kart.roadCue(),'Wet right · Brake to 8.2 m/s');
+  Object.assign(kart,{dist:3.997,x:-1.8,lane:-1});
+  kart.step(1/60,new Set());
+  assert.equal(kart.score,1);
+  assert.equal(kart.lives,3);
+  assert.ok(!kart.skid);
+});
+
+test('the sweeping barrier still moves and takes a life on impact', () => {
   const campus = boilerKart.create(0);
   campus.passed = 1;
   assert.equal(campus.nextHazard(), null);
-  function overPuddle(speed) {
-    const kart = boilerKart.create(1);
-    Object.assign(kart, {passed:1, dist:1.799, speed});
-    assert.equal(kart.nextHazard().type, 'puddle');
-    kart.step(1 / 60, new Set());
-    return kart.lives;
-  }
-  assert.equal(overPuddle(10), 2);
-  assert.equal(overPuddle(6), 3);
   const foundry = boilerKart.create(2);
   foundry.passed = 2;
   assert.equal(foundry.nextHazard().type, 'sweeper');

@@ -79,7 +79,7 @@ const questCoaches = {
         const hazard=m.nextHazard();
         if(hazard?.type==='sweeper')return 'Watch the moving barrier. Go around it.';
         if(hazard?.type==='tires')return 'Go around the tire stack, then line up for the gate.';
-        if(hazard?.type==='puddle')return 'Go around the puddle or brake before you reach it.';
+        if(hazard?.type==='puddle')return 'Puddles slow you down. Go around if you have room.';
         if(gate.endsWith('wet'))return 'Gate cleared! The next bend is wet. Brake early.';
         return 'Gate cleared! Aim for the '+lane.toLowerCase()+' lane next.';
       }
@@ -89,8 +89,8 @@ const questCoaches = {
       if(m.notice.startsWith('Missed'))return m.skid?.cone!==undefined?'Cone hit! Change lanes before the cones.':'You missed the gap. Aim for the green strip.';
       if(m.notice.startsWith('Hit a tire'))return 'Tire stack hit! Pick a clear lane before the stack.';
       if(m.notice.startsWith('Hit the sweeping'))return 'Barrier hit! Go around it when it moves past.';
-      if(m.notice.startsWith('Slid through a puddle'))return 'That puddle was slippery. Brake or go around it.';
-      if(m.notice.startsWith('Slid'))return 'You slid off the wet road. Brake earlier next time.';
+      if(m.notice.startsWith('Splash'))return 'The water slowed you down. Keep steering toward the gap.';
+      if(m.notice.startsWith('Slid'))return 'You went too fast in that wet turn. Brake when the sign tells you.';
       if(m.notice.startsWith('Ran wide'))return 'You slid off the road. Brake before the next tight bend.';
       return '';
     },
