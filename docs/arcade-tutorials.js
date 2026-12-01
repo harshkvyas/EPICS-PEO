@@ -74,6 +74,7 @@ const questCoaches = {
     react(m,event){
       if(event==='point'){
         if(m.won)return '';
+        if(m.score===m.goal)return 'All gates clear! Cross the checkered finish line.';
         const gate=m.read()[2],lane=gate.split(' ')[0];
         const hazard=m.nextHazard();
         if(hazard?.type==='sweeper')return 'Watch the moving barrier. Go around it.';
@@ -84,7 +85,7 @@ const questCoaches = {
       }
       if(event==='act'&&!m.skid)return 'Hold Brake for the bend. Release it to speed up.';
       if(event!=='feedback')return '';
-      if(m.notice.startsWith('Back on'))return 'Back on the road. Line up for the next gate.';
+      if(m.notice.startsWith('Back on'))return 'Back on the road. Line up for the gate.';
       if(m.notice.startsWith('Missed'))return m.skid?.cone!==undefined?'Cone hit! Change lanes before the cones.':'You missed the gap. Aim for the green strip.';
       if(m.notice.startsWith('Hit a tire'))return 'Tire stack hit! Pick a clear lane before the stack.';
       if(m.notice.startsWith('Hit the sweeping'))return 'Barrier hit! Go around it when it moves past.';

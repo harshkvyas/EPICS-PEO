@@ -31,7 +31,7 @@ function pitLane(level){
   const m=round(lanes.length,'gates');
   const deadline=course.seconds??Infinity;
   const maxLives=3;
-  Object.assign(m,{lane:0,x:0,dist:0,passed:0,bumps:0,lives:maxLives,speed:8,elapsed:0,engine:'stock',wing:'low'});
+  Object.assign(m,{lane:0,x:0,dist:0,passed:0,bumps:0,lives:maxLives,speed:8,elapsed:0,engine:'stock',wing:'low',finish:null});
   m.fitParts=(engine,wing)=>{
     if(m.elapsed||m.ended)return;
     m.engine=engine==='sprint'?'sprint':'stock';
@@ -40,8 +40,10 @@ function pitLane(level){
   const maxSpeed=()=> (m.engine==='sprint'?14.2:12)-(m.wing==='high'?1.3:0);
   const gripLimit=bend=>bend.limit*(m.wing==='high'?1.18:1);
   m.progressLabel=()=>m.score+' / '+m.goal+' gates · '+m.lives+(m.lives===1?' life':' lives');
-  m.objective=['Clear eight gates. Brake before tight turns.','Clear ten gates in '+deadline+' seconds. Dodge puddles and tire stacks.','Clear twelve gates in '+deadline+' seconds. Watch for sweeping barriers.'][level];
+  m.objective=['Clear eight gates and cross the finish line.','Beat the rain, ten gates, and the '+deadline+'-second clock.','Clear twelve gates and reach the finish in '+deadline+' seconds.'][level];
   const gateSpacing=16,bendStart=4.5,worldScale=.38,laneWidth=1.43,roadHalf=2.22;
+  const runout=5,finishLine=lanes.length*gateSpacing+runout,celebrateFor=1.70;
+  const stands=[[8,1],[Math.round(lanes.length*.42)*gateSpacing-3,-1],[finishLine-5,-1],[finishLine+1,1]];
   const hazardAt=7.2,hazardNames={puddle:'Puddle',tires:'Tire stack',sweeper:'Sweeping barrier'};
   const lane=i=>lanes[i%lanes.length];
   function advance({x,z,heading},length,curve=0){
@@ -50,9 +52,7 @@ function pitLane(level){
     return {x:x+(Math.cos(heading)-Math.cos(next))/curve,z:z+(Math.sin(heading)-Math.sin(next))/curve,heading:next};
   }
   let end={x:0,z:0,heading:0},direction=-1;
-  // Two extra gates let the player make up missed gates while they still have lives.
-  const track=Array.from({length:radii.length+2},(_,i)=>{
-    const index=i%radii.length,radius=radii[index];
+  const track=radii.map((radius,index)=>{
     const wet=course.wet.includes(index),curve=radius<30?direction/radius:0,hazard=course.hazards[index];
     if(curve)direction=-direction;
     const start=end;
@@ -61,15 +61,17 @@ function pitLane(level){
     const friction=wet?(level===2?.43:.48):.82;
     return {start,bend,curve,wet,hazard,limit:curve?Math.sqrt(friction*9.81*radius):Infinity};
   });
-  const turn=i=>track[i%track.length];
+  const turn=i=>track[Math.min(i,track.length-1)];
   const hazardLane=([type,lane],time,index)=>type==='sweeper'?Math.sin(time*2.75+index*1.32)*.98:lane;
   m.nextHazard=()=>{
+    if(m.passed>=track.length)return null;
     const hazard=turn(m.passed).hazard;
     if(!hazard||m.dist*4>=hazardAt)return null;
     return {type:hazard[0],lane:hazardLane(hazard,m.elapsed,m.passed),meters:hazardAt-m.dist*4};
   };
   m.roadCue=()=>{
     if(m.skid||m.ended)return '';
+    if(m.score===m.goal)return 'Finish line ahead';
     const hazard=m.nextHazard(),limit=gripLimit(turn(m.passed));
     if(hazard)return hazardNames[hazard.type]+' ahead';
     return limit<maxSpeed()&&m.speed>limit?'Brake for the bend':'';
@@ -116,20 +118,31 @@ function pitLane(level){
   let brake=false,wheelAngle=0,flagTime=.64,tipped=null,impact=null,cornerRisk=0;
   m.settle=dt=>{
     if(m.skid)m.skid.time=Math.min(skidDuration,m.skid.time+dt);
+    if(m.finish){
+      m.finish.time=Math.min(celebrateFor,m.finish.time+dt);
+      wheelAngle=(wheelAngle+m.speed*dt*2.5*(1-m.finish.time/celebrateFor))%(2*Math.PI);
+    }
     flagTime=Math.min(.64,flagTime+dt);
   };
-  function crash(why,side,cone,gate,obstacle){
+  function crash(why,side,cone,gate,obstacle,atGate=false){
     m.bumps++;m.lives--;cornerRisk=0;
-    const at=progress(),resetAt=Math.min(at+skidTravel,(m.passed+1)*gateSpacing-.7);
-    m.skid={time:0,cone,side,at,resetAt,gate};
+    const at=progress(),edge=(m.passed+1)*gateSpacing;
+    const resetAt=atGate?edge-4.1:Math.min(at+skidTravel,edge-.7);
+    m.skid={time:0,cone,side,at,resetAt,gate,rollout:atGate?at+3.1:resetAt};
     m.phaseLabel='Skidding!';
     if(cone!==undefined)tipped={gate,cone,side};
     if(obstacle)impact={gate,side};
     m.notice=why+(m.lives===1?' 1 life left.':' '+m.lives+' lives left.');
     if(!m.lives){m.settleFor=skidDuration;m.end(false,m.notice);}
   }
-  const skidDistance=part=>m.skid.at+(m.skid.resetAt-m.skid.at)*(1-(1-part)**2);
+  const skidDistance=part=>{
+    const {at,rollout,resetAt}=m.skid;
+    if(rollout===resetAt)return at+(resetAt-at)*(1-(1-part)**2);
+    if(!m.lives||part<.69)return at+(rollout-at)*(1-(1-Math.min(part/.69,1))**2);
+    return rollout+(resetAt-rollout)*smooth((part-.69)/.31);
+  };
   m.step=(dt,keys)=>{
+    if(m.ended)return;
     m.settle(dt);
     if(m.skid){
       if(m.skid.time<(m.reducedMotion?.22:skidDuration))return;
@@ -146,6 +159,16 @@ function pitLane(level){
     if(m.elapsed>deadline){m.end(false,'Time ran out. Release the brake on straights to build speed.');return;}
     m.x+=(m.lane*1.8-m.x)*(1-Math.exp(-8*dt));
     const travel=dt*m.speed/4,previous=m.dist*4;
+    if(m.passed===track.length){
+      m.dist=Math.min(runout/4,m.dist+travel);
+      if(m.dist<runout/4)return;
+      m.finish={time:0};
+      m.settleFor=celebrateFor;
+      m.phaseLabel='Finished!';
+      m.takeaway=m.wing==='high'?'The taller wing gave you more grip in curves, but it slowed you on straights.':'Wide turns let you go faster. Braking helps the tires hold tight turns.';
+      m.end(true,'You crossed the finish line!');
+      return;
+    }
     const bend=turn(m.passed),limit=gripLimit(bend),gate=m.passed;
     m.dist+=travel;
     const along=m.dist*4;
@@ -166,32 +189,34 @@ function pitLane(level){
       return;
     }
     if(m.dist<4)return;
-    m.dist-=4;
     const openLane=lane(m.passed),{wet,curve}=bend,onLine=near(m.x,openLane*1.8,.72);
-    m.passed++;
     cornerRisk=0;
     if(onLine&&m.speed<=limit+.015){
+      m.dist-=4;m.passed++;
       flagTime=0;
-      m.point('Clean gate at '+m.speed.toFixed(1)+' m/s.');
-      if(m.won){
-        m.settleFor=.64;
-        m.takeaway=m.wing==='high'?'The taller wing gave you more grip in curves, but it slowed you on straights.':'Wide turns let you go faster. Braking helps the tires hold tight turns.';
-      }
+      if(m.passed===track.length){
+        m.score++;m.phaseLabel='Finish line ahead';
+        m.notice='One straight left. Cross the checkered line!';
+      }else m.point('Clean gate at '+m.speed.toFixed(1)+' m/s.');
     }else{
       const cone=[-1,0,1].find(l=>l!==openLane&&near(m.x,l*1.8,.72));
       const side=onLine&&curve?-Math.sign(curve):Math.sign(m.x-openLane*1.8)||1;
-      crash(!onLine?'Missed the open lane.':wet?'Slid on the wet bend.':'Ran wide on the bend.',side,cone,gate);
+      crash(!onLine?'Missed the open lane.':wet?'Slid on the wet bend.':'Ran wide on the bend.',side,cone,gate,false,true);
     }
   };
   m.read=()=>{
+    if(m.finish)return ['Race time',m.elapsed.toFixed(1)+' seconds','Finish','Crossed'];
+    if(m.passed===track.length)return ['Speed',m.speed.toFixed(1)+' m/s','Next','Finish line'];
     const bend=turn(m.passed),limit=gripLimit(bend),hazard=m.nextHazard();
     const line=['Left','Middle','Right'][lane(m.passed)+1];
     const pace=limit>=maxSpeed()?'Full speed':(Math.floor(limit*10)/10)+' m/s or less';
     return ['Speed',Number(m.speed.toFixed(1))+' m/s'+(level?', '+Math.max(0,Math.ceil(deadline-m.elapsed))+' seconds left':''),line+' gate, '+(bend.wet?'wet':'dry'),pace+(hazard?' · '+hazardNames[hazard.type]+' ahead':'')];
   };
-  m.draw=p=>{
+  m.draw=(p,time=0)=>{
     const skid=m.skid,u=skid?skidProgress():0;
-    const at=seenDistance=skid&&!m.reducedMotion?skidDistance(u):progress(),road=trackView(at);
+    const party=m.finish&&!m.reducedMotion?m.finish.time:0;
+    const coast=m.finish&&!m.reducedMotion?4.2*(1-(1-party/celebrateFor)**2):0;
+    const at=seenDistance=skid&&!m.reducedMotion?skidDistance(u):progress()+coast,road=trackView(at);
     p.base(27,25,course.grass,'#778674');
     function strip(a,b,left,right,height,color){
       const al=offset(a,left,height),ar=offset(a,right,height),bl=offset(b,left,height),br=offset(b,right,height);
@@ -217,7 +242,8 @@ function pitLane(level){
       if(s%9===0){
         const side=Math.floor(s/9)%2?-1:1;
         const [x,,z]=offset(from,side*4.5,0);
-        if(Math.abs(x)<7.2&&Math.abs(z)<7.2){
+        const byStand=stands.some(([position,standSide])=>side===standSide&&Math.abs(s-position)<8);
+        if(!byStand&&Math.abs(x)<7.2&&Math.abs(z)<7.2){
           if(level===2){
             p.box(x,.67,z,1.47,1.30,1.22,course.building,0,-from.angle);
             p.box(x,1.35,z,1.6,.15,1.34,'#576364',0,-from.angle);
@@ -365,15 +391,96 @@ function pitLane(level){
     p.beam([cx+.20,.52,cz],[cx,cy,cz],.095,'#cc8654');
     p.beam([cx,cy,cz],[cx-.99*Math.sin(pole),cy+.99*Math.cos(pole),cz],.064,'#505758');
     p.box(cx-.79*Math.sin(pole)-.23*Math.cos(pole),cy+.79*Math.cos(pole)-.23*Math.sin(pole),cz,.5,.32,.06,'#398b72',0,0,pole);
-    for(const distance of [0,lanes.length*gateSpacing]){
+    const local=(pose,side,y,along)=>{
+      const point=offset(pose,side,y);
+      point[0]+=Math.sin(pose.angle)*along;point[2]-=Math.cos(pose.angle)*along;
+      return point;
+    };
+    const gold='#cfb991',black='#252827',white='#f8efda';
+    for(const [position,side] of stands){
+      if(position<first||position>last)continue;
+      const stand=road(position),yaw=-stand.angle,finishStand=position>finishLine-10;
+      const rows=finishStand?2:1,length=finishStand?3.45:2.60;
+      p.box(...offset(stand,side*3.72,.13),2.02,.26,length,level===2?'#6f746e':'#737f7c',0,yaw);
+      if(rows===2)p.box(...offset(stand,side*4.26,.34),.92,.39,length,level===1?'#6d8591':'#a28f71',0,yaw);
+      p.box(...offset(stand,side*2.74,.36),.12,.16,length,gold,0,yaw);
+      for(const along of [-length*.43,0,length*.43])
+        p.box(...local(stand,side*2.74,.205,along),.11,.41,.13,black,0,yaw);
+      for(let row=0;row<rows;row++)for(let n=0;n<(finishStand?5:4);n++){
+        const along=(n-(finishStand?2:1.5))*.61+row*.17,x=side*(3.24+row*.99);
+        const motion=m.reducedMotion?0:(m.finish?party*9:time*6)+n*1.12+row*.9;
+        const lift=m.reducedMotion?0:Math.max(0,Math.sin(motion))*(m.finish?.18:.05);
+        const y=(row?.54:.26)+lift;
+        const shirt=[gold,'#424948',white,level===1?'#7297a9':'#a45f49'][(n+row*2+level)%4];
+        const skin=['#d6a67e','#edc395','#a97050'][(n+row+level)%3];
+        p.box(...local(stand,x,y+.11,along),.17,.22,.21,'#515b5b',0,yaw);
+        p.box(...local(stand,x,y+.35,along),.27,.29,.30,shirt,0,yaw);
+        p.ball(...local(stand,x,y+.61,along),.27,.27,.27,skin);
+        p.box(...local(stand,x,y+.718,along),.24,.07,.26,n%2?black:gold,0,yaw);
+        for(const arm of [-1,1]){
+          const wave=m.reducedMotion?.10:.19*Math.sin(motion+arm*1.1);
+          const hand=local(stand,x-side*.13,y+.65+wave,along+arm*.24);
+          p.beam(local(stand,x,y+.43,along+arm*.13),hand,.068,shirt);
+          p.ball(...hand,.092,.092,.092,skin);
+        }
+        if(finishStand&&row===1&&n%3===0){
+          const hand=local(stand,x-side*.13,y+.67,along+.24);
+          const top=local(stand,x-side*.19,y+1.06,along+.24);
+          p.beam(hand,top,.037,black);
+          p.box(...local(stand,x-side*.20,y+1.00,along+.40),.07,.23,.31,n===0?gold:white,0,yaw);
+        }
+      }
+    }
+    for(const distance of [0,finishLine]){
       if(distance<first||distance>last)continue;
-      const arch=road(distance);
-      for(const side of [-1,1])p.box(...offset(arch,side*2.78,.78),.19,1.56,.22,'#57594f',0,-arch.angle);
-      p.box(...offset(arch,0,1.53),5.72,.32,.30,'#394344',0,-arch.angle);
-      for(let row=0;row<2;row++)for(let column=0;column<12;column++){
-        const [px,py,pz]=offset(arch,(column-5.5)*.29,1.49+row*.105);
-        p.box(px-.16*Math.sin(arch.angle),py,pz+.16*Math.cos(arch.angle),.28,.099,.02,
-          (column+row)%2?'#303733':'#f3e6c5',0,-arch.angle);
+      const arch=road(distance),yaw=-arch.angle,isFinish=distance===finishLine;
+      for(const side of [-1,1]){
+        p.box(...offset(arch,side*2.80,.11),.53,.22,.60,black,0,yaw);
+        p.box(...offset(arch,side*2.80,.96),.23,1.92,.29,isFinish?gold:'#676c65',0,yaw);
+      }
+      if(!isFinish){
+        p.box(...offset(arch,0,1.79),5.78,.30,.30,black,0,yaw);
+        for(const side of [-1,0,1])p.ball(...local(arch,side*.37,1.78,-.18),.21,.16,.10,gold);
+        p.box(...offset(arch,0,.081),4.25,.022,.14,white,0,yaw);
+        continue;
+      }
+      p.box(...offset(arch,0,2.04),5.95,.66,.29,black,0,yaw);
+      for(const y of [1.73,2.35])p.box(...local(arch,0,y,-.156),5.90,.052,.029,gold,0,yaw);
+      for(const side of [-1,1])for(let row=0;row<2;row++)for(let col=0;col<3;col++)
+        p.box(...local(arch,side*(2.24+col*.154),1.95+row*.153,-.164),
+          .153,.152,.026,(row+col)%2?black:white,0,yaw);
+      const letters=[
+        [[0,0,0,4],[0,4,2,4],[0,2,1.7,2]],
+        [[0,0,2,0],[1,0,1,4],[0,4,2,4]],
+        [[0,0,0,4],[0,4,2,0],[2,0,2,4]],
+        [[0,0,2,0],[1,0,1,4],[0,4,2,4]],
+        [[2,4,0,4],[0,4,0,2],[0,2,2,2],[2,2,2,0],[2,0,0,0]],
+        [[0,0,0,4],[0,2,2,2],[2,0,2,4]]
+      ];
+      for(const [i,strokes] of letters.entries())for(const [a,h,b,k] of strokes){
+        const x=(i-2.5)*.53-.15;
+        p.beam(local(arch,x+a*.15,1.87+h*.088,-.169),local(arch,x+b*.15,1.87+k*.088,-.169),.060,white);
+      }
+      const stripeTile=roadHalf*2/12;
+      for(let row=0;row<3;row++)for(let col=0;col<12;col++){
+        const side=-roadHalf+(col+.5)*stripeTile,center=distance+(row-1)*.91;
+        p.box(...offset(road(center),side,.078),stripeTile,.016,.91*worldScale,(row+col)%2?black:white,0,yaw);
+      }
+      for(const side of [-1,1])
+        p.drum(...local(arch,side*2.98,.18,.73),.23,.36,.23,gold,0,0,side*.25);
+    }
+    if(m.finish&&!m.reducedMotion){
+      const confetti=[gold,white,'#eaad42','#e7784f','#79bac8'];
+      const pose=road(finishLine+2.9);
+      for(let i=0;i<58;i++){
+        const age=party-(i%5)*.043;
+        if(age<=0)continue;
+        const side=i%2?1:-1,spread=Math.sin(i*4.76),drift=Math.cos(i*2.61);
+        const y=.35+(3.9+(i%7)*.39)*age-3.15*age*age;
+        if(y<.12)continue;
+        const x=side*2.98+(-side*(1.9+(i%8)*.37)+spread*.65)*age;
+        const along=.45+drift*age*2.6,spin=i*.63+age*(4+(i%4)*1.1);
+        p.box(...local(pose,x,y,along),.16,.027,.106,confetti[i%confetti.length],spin,-pose.angle+spin*.5,spin*.77);
       }
     }
   };

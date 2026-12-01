@@ -106,3 +106,46 @@ test('later courses add moving hazards and puddles reward braking', () => {
   assert.equal(foundry.passed, 2);
   assert.match(foundry.notice, /Hit the sweeping barrier/);
 });
+
+test('each course ends only after the checkered line, with a finish celebration', () => {
+  for (let level = 0; level < 3; level++) {
+    const kart = boilerKart.create(level);
+    const step = () => kart.step(1 / 60, new Set());
+    Object.assign(kart, {passed:kart.goal-1, score:kart.goal-1, dist:3.997, lane:-1, x:-1.8, speed:5});
+    step();
+    assert.equal(kart.score, kart.goal);
+    assert.equal(kart.ended, false);
+    assert.match(kart.roadCue(), /finish line/i);
+    assert.equal(kart.finish, null);
+    for (let i = 0; i < 100 && !kart.ended; i++) step();
+    assert.equal(kart.won, true);
+    assert.equal(kart.dist, 1.25);
+    assert.equal(kart.finish.time, 0);
+    kart.settle(.65);
+    let pieces = 0;
+    const painter = new Proxy({box(x,y,z,w,h,d) {
+      if (w===.16 && h===.027 && d===.106) pieces++;
+    }}, {get(target, property) { return target[property] ?? (() => {}); }});
+    kart.draw(painter, kart.elapsed);
+    assert.ok(pieces>20, 'confetti appears after the finish');
+    kart.reducedMotion = true;
+    pieces = 0;
+    kart.draw(painter, kart.elapsed);
+    assert.equal(pieces, 0);
+  }
+});
+
+test('a missed gate resets before the same gate', () => {
+  const kart = boilerKart.create(0);
+  Object.assign(kart, {dist:3.997, lane:-1, x:-1.8, speed:7});
+  const step = () => kart.step(1 / 60, new Set());
+  step();
+  assert.match(kart.notice, /Missed the open lane/);
+  assert.equal(kart.passed, 0);
+  for (let i = 0; i < 100 && kart.skid; i++) step();
+  assert.equal(kart.lane, 0);
+  assert.ok(kart.dist<4);
+  for (let i = 0; i < 100 && !kart.score; i++) step();
+  assert.equal(kart.score, 1);
+  assert.equal(kart.lives, 2);
+});

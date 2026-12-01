@@ -183,7 +183,7 @@
   if(!nav)return;
   const Audio=window.AudioContext||window.webkitAudioContext;
   if(!Audio)return;
-  let audio;
+  let audio,cheer;
   let enabled=false;
   try { enabled=localStorage.getItem('engineer-quest-sound')==='on'; } catch {}
   const toggle=document.createElement('button');
@@ -197,6 +197,25 @@
   window.arcadeSound=(name)=>{
     if(!enabled||!audio||audio.state!=='running'||document.hidden)return;
     const start=audio.currentTime;
+    if(name==='cheer'){
+      const duration=1.48;
+      if(!cheer){
+        cheer=audio.createBuffer(1,Math.ceil(audio.sampleRate*duration),audio.sampleRate);
+        const samples=cheer.getChannelData(0);
+        for(let i=0;i<samples.length;i++){
+          const t=i/audio.sampleRate;
+          samples[i]=(Math.random()*2-1)*(.72+.16*Math.sin(2*Math.PI*3.4*t)+.12*Math.sin(2*Math.PI*5.1*t));
+        }
+      }
+      const crowd=audio.createBufferSource(),tone=audio.createBiquadFilter(),volume=audio.createGain();
+      crowd.buffer=cheer;tone.type='bandpass';tone.frequency.value=820;tone.Q.value=.63;
+      volume.gain.setValueAtTime(.0001,start);
+      volume.gain.exponentialRampToValueAtTime(.21,start+.18);
+      volume.gain.exponentialRampToValueAtTime(.12,start+.75);
+      volume.gain.exponentialRampToValueAtTime(.0001,start+duration);
+      crowd.connect(tone);tone.connect(volume);volume.connect(audio.destination);crowd.start(start);
+      return;
+    }
     notes[name]?.forEach((frequency,i)=>{
       const voice=audio.createOscillator(),gain=audio.createGain(),at=start+i*.07;
       voice.type='sine';voice.frequency.value=frequency;

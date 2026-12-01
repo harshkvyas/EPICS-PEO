@@ -36,7 +36,7 @@
   }
   function stop(keepWorld=false){session?.stop(keepWorld);session=null;}
   const text=(el,value)=>{if(el.textContent!==String(value))el.textContent=value;};
-  const artVersion={flight:'paper-fold',racecar:'pit-garage',circuit:'wire-loop',balance:'gear-works',bridge:'bridge-types'};
+  const artVersion={flight:'paper-fold',racecar:'checkered-finish',circuit:'wire-loop',balance:'gear-works',bridge:'bridge-types'};
   const image=id=>'assets/arcade/'+id+'.webp?v='+(artVersion[id]??'design-tests');
   function home(focus=false){
     stop();const progress=readProgress();
@@ -278,6 +278,7 @@
       if(settleRemaining===null){
         // Save on the winning move, even if the player leaves during its animation.
         if(model.won){
+          if(isKart)window.arcadeSound?.('cheer');
           guidedGames.add(game.id);
           wins=completed(game);earnedThisRound=!wins.has(level);
           if(earnedThisRound){save(game.id,level);wins.add(level);}
