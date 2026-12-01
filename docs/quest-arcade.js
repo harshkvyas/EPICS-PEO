@@ -78,6 +78,7 @@
     let steer=null;const steeringKeys=new Set();
     let playing=false,started=false,done=false,away=false,elapsed=0,last=0,raf=0,dirty=true,uiTime=0;
     const needsSteering=['racecar','lander','marble','solar','factory'].includes(game.id);
+    const canPause=needsSteering&&!practice;
     const waitingForFocus=()=>away&&needsSteering&&!model.ended;
     let lastScore=model.score,lastNotice=model.notice,nextPaint=0,earnedThisRound=false;
     const reward=levelPoints(level);
@@ -126,7 +127,7 @@
         ${game.id==='ferry'?'<div class="eq-dock"><div class="eq-manifest" role="group" aria-label="Cargo bays">'+Array.from({length:4},(_,i)=>'<button data-bay="'+i+'"><small></small><b></b></button>').join('')+'</div><div class="eq-launchbar"><span data-launch-hint></span><button class="eq-primary" data-input="test">Sail</button></div></div>':''}
       </div><aside class="eq-console">
         <div class="eq-readings"></div>
-        <button class="eq-primary" data-start${practice?' hidden':''}>Play</button>
+        ${canPause?'<button class="eq-primary" data-start>Play</button>':''}
         <button class="eq-help" data-help${practice?' hidden':''}>Practice again</button>
         <div class="eq-options"><button data-reset>Restart</button><button data-pace aria-pressed="${slow}">Slow play</button></div>
         ${isKart?`<details class="eq-pit" open><summary>Pit garage</summary>${partSets}</details>`:''}
@@ -204,7 +205,7 @@
       const cue=currentCue(),showReply=!practice&&Boolean(reply)&&elapsed<replyUntil;
       mentor.hidden=done||!practice&&!showReply;
       lesson.hidden=!practice;note.hidden=!showReply;
-      help.hidden=practice||playing||model.ended;
+      help.hidden=practice||model.ended||(canPause&&playing);
       if(skip)skip.hidden=practiceDone;
       if(practicePlay)practicePlay.hidden=!practiceDone;
       const mood=practiceDone?'glad':showReply?replyMood:'guide';
@@ -305,7 +306,8 @@
       if(pit&&!started)pit.open=false;
       playing=on;started=true;clean();last=0;
       refreshPit();
-      text(start,on?'Pause':'Resume');inputs.forEach(b=>b.disabled=!on||model.ended);update();
+      if(start)text(start,on?'Pause':'Resume');
+      inputs.forEach(b=>b.disabled=!on||model.ended);update();
       if(on){if(focusBoard)canvas.focus({preventScroll:true});window.arcadeSound?.('launch');}
     }
     function refreshLevels(){
@@ -342,7 +344,8 @@
         if(settleRemaining>0)return;
       }
       if(!model.reducedMotion&&(resultHold-=dt)>0)return;
-      done=true;playing=false;dirty=true;start.hidden=true;
+      done=true;playing=false;dirty=true;
+      if(start)start.hidden=true;
       window.arcadeSound?.(model.won?'win':'land');update();
       overlay.hidden=false;mentor.hidden=true;
       const unlocked=isKart&&earnedThisRound?[kartParts.engine[level+1],kartParts.wing[level+1]]:null;
@@ -506,7 +509,11 @@
       if(e.key===' '&&target.closest('button,summary'))return;
       // A game key stays on the game screen even when a click moved focus to the page.
       if(e.key===' '||(k&&e.key.startsWith('Arrow')))e.preventDefault();
-      if(e.key==='Escape'&&started&&!done){toggle(!playing);return;}
+      if(e.key==='Escape'&&canPause&&started&&!model.ended){
+        e.preventDefault();
+        if(!e.repeat)toggle(!playing);
+        return;
+      }
       if(model.ended||(started&&!playing))return;
       if(!Object.hasOwn(roundControls,k))return;
       if(e.key===' '&&target.closest('a'))return;
@@ -611,7 +618,8 @@
       }
     }
     q('[data-level]').onchange=e=>play(game,Number(e.target.value));
-    start.onclick=e=>{toggle(!playing);if(playing&&e.detail>0)showPlayArea();};q('[data-reset]').onclick=()=>play(game,level,bowHeavy,'',practice);
+    if(start)start.onclick=e=>{toggle(!playing);if(playing&&e.detail>0)showPlayArea();};
+    q('[data-reset]').onclick=()=>play(game,level,bowHeavy,'',practice);
     const example=q('a[href="#ferry/bow-heavy"]');
     if(example)example.onclick=e=>{if(location.hash===example.hash){e.preventDefault();play(game,0,true);}};
     q('[data-pace]').onclick=e=>{slow=!slow;e.currentTarget.setAttribute('aria-pressed',slow);};

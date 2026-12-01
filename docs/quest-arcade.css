@@ -100,6 +100,7 @@
 .eq-play{display:flex;flex-direction:column;gap:9px}.eq-play>*:not(.eq-room),.eq-room>*{width:100%}
 .eq-play-head{order:0}.eq-screen{order:1}.eq-inputs{order:2}.eq-console{order:3;display:grid;grid-template-columns:1fr minmax(max-content,1fr);gap:6px 10px;align-items:center;padding:0}
 .eq-console>:not(.eq-options):not(.eq-primary){grid-column:1/-1}.eq-console>.eq-primary,.eq-options{grid-row:1;margin:0}.eq-console .eq-field{margin-top:8px}
+.eq-console:not(:has(>[data-start]:not([hidden])))>.eq-options{grid-column:1/-1}
 .eq-console h2,.eq-readings{margin:0}.eq-note{min-height:0;margin:0!important}.eq-tip{order:4}.eq-idea{order:5}
 .eq-screen canvas{height:clamp(235px,57vw,350px)}.eq-inputs{gap:4px}.eq-inputs button{min-height:43px;font-size:.85rem;padding:5px 8px}.eq-inputs kbd{min-width:18px;height:20px}
 }
