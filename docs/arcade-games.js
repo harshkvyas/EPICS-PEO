@@ -29,7 +29,9 @@ function pitLane(level){
   ][level];
   const m=round(lanes.length,'gates');
   const deadline=[Infinity,25,30][level];
-  Object.assign(m,{lane:0,x:0,dist:0,passed:0,bumps:0,speed:8,elapsed:0,minLimit:Infinity});
+  const maxLives=3;
+  Object.assign(m,{lane:0,x:0,dist:0,passed:0,bumps:0,lives:maxLives,speed:8,elapsed:0,minLimit:Infinity});
+  m.progressLabel=()=>m.score+' / '+m.goal+' gates · '+m.lives+(m.lives===1?' life':' lives');
   m.objective=['Steer through eight gates. Brake for bends marked with a speed limit.','Finish ten gates in 25 s. Wet bends have less grip.','Clear twelve gates in 30 s. Release the brake between tight bends.'][level];
   const gateSpacing=16,bendStart=4.5,worldScale=.38,laneWidth=1.43,roadHalf=2.22;
   const lane=i=>lanes[i%lanes.length];
@@ -39,7 +41,7 @@ function pitLane(level){
     return {x:x+(Math.cos(heading)-Math.cos(next))/curve,z:z+(Math.sin(heading)-Math.sin(next))/curve,heading:next};
   }
   let end={x:0,z:0,heading:0},direction=-1;
-  // Two extra gates let the player make up misses before a third strike ends the run.
+  // Two extra gates let the player make up missed gates while they still have lives.
   const track=Array.from({length:radii.length+2},(_,i)=>{
     const index=i%radii.length,radius=radii[index];
     const wet=level>0&&index%4===2,curve=radius<30?direction/radius:0;
@@ -59,7 +61,8 @@ function pitLane(level){
     return along<=bendStart?advance(section.start,along):advance(section.bend,along-bendStart,section.curve);
   }
   function trackView(at){
-    const origin=coursePose(at),heading=coursePose(at+4).heading;
+    const origin=coursePose(at);
+    const heading=(coursePose(at-1).heading+2*coursePose(at+3).heading+coursePose(at+7).heading)/4;
     const c=Math.cos(heading),s=Math.sin(heading);
     return distance=>{
       const pose=coursePose(distance),dx=(pose.x-origin.x)*worldScale,dz=(pose.z-origin.z)*worldScale;
@@ -82,15 +85,26 @@ function pitLane(level){
     }
     return selected;
   };
-  m.input=k=>{if(k==='left'||k==='right')m.lane=clip(m.lane+(k==='left'?-1:1),-1,1);};
-  const skidDuration=.84;
+  m.input=k=>{
+    if(!m.skid&&(k==='left'||k==='right'))m.lane=clip(m.lane+(k==='left'?-1:1),-1,1);
+  };
+  const skidDuration=1.12,skidTravel=4.8;
+  const smooth=t=>t*t*(3-2*t);
+  const skidProgress=()=>clip(m.skid.time/skidDuration,0,1);
   let brake=false,wheelAngle=0,flagTime=.64,tipped=null;
   m.settle=dt=>{
     if(m.skid)m.skid.time=Math.min(skidDuration,m.skid.time+dt);
     flagTime=Math.min(.64,flagTime+dt);
   };
   m.step=(dt,keys)=>{
-    m.settle(dt);if(m.skid?.time>=skidDuration)m.skid=null;
+    m.settle(dt);
+    if(m.skid){
+      if(m.skid.time<(m.reducedMotion?.22:skidDuration))return;
+      m.dist=(m.skid.at+skidTravel-m.passed*gateSpacing)/4;
+      m.x=0;m.lane=0;m.speed=6;m.skid=null;m.phaseLabel='';
+      m.notice='Back on the road.';
+      return;
+    }
     const braking=keys.has('act');
     m.speed=clip(m.speed+dt*(braking?-6:2.8),4,12);
     brake=braking;
@@ -113,36 +127,39 @@ function pitLane(level){
         m.takeaway='Your most demanding bend limited the kart to '+m.minLimit.toFixed(1)+' m/s because available grip and bend radius set the maximum corner speed.';
       }
     }else{
-      m.bumps++;
+      m.bumps++;m.lives--;
       const cone=[-1,0,1].find(l=>l!==openLane&&near(m.x,l*1.8,.72));
       const side=onLine&&curve?-Math.sign(curve):Math.sign(m.x-openLane*1.8)||1;
-      if(cone!==undefined||m.speed>limit+.015)m.skid={time:0,x:m.x,cone,side,at:progress()};
+      m.skid={time:0,cone,side,at:progress(),gate:m.passed-1};
+      m.phaseLabel='Skidding!';
       if(cone!==undefined)tipped={gate:m.passed-1,cone,side};
       const why=!onLine?'Missed the open lane. Steer before the cones.':(wet?'Slid on the wet bend. ':'Ran wide. ')+m.speed.toFixed(1)+' m/s exceeded its '+limit.toFixed(1)+' m/s grip limit.';
-      m.notice=why+' '+m.bumps+' / 3 strikes.';
-      if(m.bumps===3){if(m.skid)m.settleFor=skidDuration;m.end(false,m.notice);}
+      m.notice=why+(m.lives===1?' 1 life left.':' '+m.lives+' lives left.');
+      if(m.lives===0){m.settleFor=skidDuration;m.end(false,m.notice);}
     }
   };
   m.read=()=>{
     const {wet,limit}=turn(m.passed);
     const line=['Left','Middle','Right'][lane(m.passed)+1];
-    return ['Speed ('+m.bumps+' of 3 misses)',Number(m.speed.toFixed(1))+' m/s'+(level?', '+Math.max(0,Math.ceil(deadline-m.elapsed))+' seconds left':''),line+' gate, '+(wet?'wet':'dry'),limit>=12?'Full speed':(Math.floor(limit*10)/10)+' m/s or less'];
+    return ['Speed',Number(m.speed.toFixed(1))+' m/s'+(level?', '+Math.max(0,Math.ceil(deadline-m.elapsed))+' seconds left':''),line+' gate, '+(wet?'wet':'dry'),limit>=12?'Full speed':(Math.floor(limit*10)/10)+' m/s or less'];
   };
   m.draw=p=>{
-    const at=seenDistance=progress(),road=trackView(at);
-    p.base(14,14,'#97c79d','#8f9c79');
+    const skid=m.skid,u=skid?skidProgress():0;
+    const coast=skid&&!m.reducedMotion?skidTravel*(1-(1-u)**2):0;
+    const at=seenDistance=skid?skid.at+coast:progress(),road=trackView(at);
+    p.base(27,25,'#a1bb8b','#829371');
     function strip(a,b,left,right,height,color){
       const al=offset(a,left,height),ar=offset(a,right,height),bl=offset(b,left,height),br=offset(b,right,height);
       p.triangle(al,ar,bl,color);p.triangle(ar,br,bl,color);
     }
     // The asphalt, lane markings and curbs share the same curved centerline.
-    const first=Math.floor(at)-11,last=Math.floor(at)+23;
+    const first=Math.floor(at)-15,last=Math.floor(at)+30;
     let from=road(first);
     for(let s=first;s<last;s++){
       const to=road(s+1),i=Math.floor(s/gateSpacing),along=s-i*gateSpacing;
       const wet=track[i]?.wet&&along>=bendStart;
-      strip(from,to,-roadHalf,roadHalf,.035,wet?'#637e89':'#505d64');
-      const curb=Math.floor(s/2)%2?'#f5e9cb':'#e97f66';
+      strip(from,to,-roadHalf,roadHalf,.035,wet?'#4f6b78':'#414d52');
+      const curb=Math.floor(s/2)%2?'#f2e6cc':'#d98a65';
       strip(from,to,-roadHalf-.13,-roadHalf+.045,.061,curb);
       strip(from,to,roadHalf-.045,roadHalf+.13,.061,curb);
       if(((s%4)+4)%4<2){
@@ -153,20 +170,21 @@ function pitLane(level){
       }
       if(s%8===2||s%8===-6){
         const side=Math.floor(s/8)%2?-1:1;
-        const [x,,z]=offset(from,side*3.13,0);
+        const [x,,z]=offset(from,side*4.15,0);
         if(Math.abs(x)<6.3&&Math.abs(z)<6.3)p.tree(x,z,.68);
       }
       from=to;
     }
-    for(let i=Math.max(0,m.passed-1);i<Math.min(track.length,m.passed+2);i++){
+    for(let i=Math.max(0,Math.floor(first/gateSpacing)-1);i<Math.min(track.length,Math.ceil(last/gateSpacing));i++){
       const gateAt=(i+1)*gateSpacing,bend=track[i],gate=road(gateAt);
       const signAt=i*gateSpacing+bendStart-1.4;
       if(bend.limit<12&&signAt>first&&signAt<last){
         const sign=road(signAt),side=-Math.sign(bend.curve)||-1;
-        const [x,,z]=offset(sign,side*2.57,0);
-        const tip=offset(sign,side*2.57-side*.16,.91);
-        const upper=offset(sign,side*2.57+side*.10,1.045);
-        const lower=offset(sign,side*2.57+side*.10,.775);
+        const edge=side*4.02;
+        const [x,,z]=offset(sign,edge,0);
+        const tip=offset(sign,edge-side*.16,.91);
+        const upper=offset(sign,edge+side*.10,1.045);
+        const lower=offset(sign,edge+side*.10,.775);
         p.box(x,.45,z,.07,.9,.07,'#596464');
         p.box(x,.91,z,.61,.43,.08,bend.wet?'#86b2c5':'#e3bc67',0,-sign.angle);
         for(const point of [tip,upper,lower]){
@@ -182,7 +200,7 @@ function pitLane(level){
           p.box(...pos,1.2,.03,.20,'#84d9bb',0,yaw);continue;
         }
         const hit=tipped?.gate===i&&tipped.cone===l;
-        const u=hit?(m.reducedMotion||!m.skid?1:m.skid.time/skidDuration):0;
+        const u=hit?(m.reducedMotion||skid?.gate!==i?1:clip(skid.time/.48,0,1)):0;
         const tilt=hit?-tipped.side*1.42*Math.min(1,u*2):0;
         const shifted=side+(hit?tipped.side*.38*u:0),base=.113+.18*Math.abs(Math.sin(tilt));
         p.box(...offset(gate,shifted,base),.48,.11,.48,'#fff1ce',0,yaw,tilt);
@@ -192,19 +210,38 @@ function pitLane(level){
         part(.30,.46,.57,'#ed8050');part(.38,.22,.22,'#fff2d4');
       }
     }
-    const kart=road(at),skid=m.skid;
-    const u=skid?(m.reducedMotion?1:skid.time/skidDuration):0;
-    const slide=skid?Math.sin(Math.PI*u)*skid.side:0;
+    const kart=road(at),initialLane=m.x*laneWidth/1.8;
+    let kartSide=initialLane,spin=0,lift=0;
     if(skid){
-      const spot=road(skid.at);
+      const leave=smooth(clip(u/.61,0,1)),reset=m.lives?smooth(clip((u-.70)/.30,0,1)):0;
+      const outside=skid.side*(roadHalf+1.01);
+      if(!m.reducedMotion){
+        kartSide=(initialLane+(outside-initialLane)*leave)*(1-reset);
+        spin=skid.side*Math.PI*2*leave;
+        lift=.72*Math.sin(Math.PI*reset);
+      }
       for(const trackSide of [-.38,.38]){
-        const side=skid.x*laneWidth/1.8+trackSide;
-        p.beam(offset(spot,side,.064),offset(road(skid.at+2*u),side+skid.side*.32*u,.064),.06,'#30363a');
+        let from=offset(road(skid.at),initialLane+trackSide,.066);
+        for(let n=1;n<=8;n++){
+          const part=Math.min(u,.61)*n/8,t=smooth(part/.61);
+          const to=offset(road(skid.at+skidTravel*(1-(1-part)**2)),initialLane+(outside-initialLane)*t+trackSide,.066);
+          p.beam(from,to,.072,'#292e31');from=to;
+        }
+      }
+      if(!m.reducedMotion&&u>0&&u<.72){
+        for(let n=0;n<4;n++){
+          const age=u-n*.07;
+          if(age<=0||age>=.56)continue;
+          const cloud=road(skid.at+skidTravel*(1-(1-age)**2));
+          const side=initialLane+(outside-initialLane)*smooth(clip(age/.61,0,1));
+          const size=.4*Math.sin(Math.PI*age/.56);
+          p.ball(...offset(cloud,side,.30+age*.57),size,size*.66,size,'#b5c6c5');
+        }
       }
     }
-    const steer=m.reducedMotion?0:(m.lane*1.8-m.x)*.16;
-    const yaw=-kart.angle-steer-slide*.32;
-    const [x,y,z]=offset(kart,m.x*laneWidth/1.8+slide*.40,.055);
+    const steer=m.reducedMotion||skid?0:(m.lane*1.8-m.x)*.16;
+    const yaw=-kart.angle-steer-spin;
+    const [x,y,z]=offset(kart,kartSide,.055+lift);
     p.kart(x,y,z,'#ed704b',yaw);
     const back=Math.cos(yaw),sideways=Math.sin(yaw);
     const kartPoint=(dx,dy,dz)=>[x+dx*back+dz*sideways,y+dy,z-dx*sideways+dz*back];
@@ -214,8 +251,9 @@ function pitLane(level){
         p.box(...kartPoint(side*.585,.21,axle),.044,.29,.05,'#b6c0bd',wheelAngle,yaw,0,'YXZ');
       }
     }
-    // The marshal follows the camera at the side of the road and flags a clean gate.
-    const [cx,,cz]=offset(road(at+3),2.82,0);
+    // The marshal waits by the gate and flags a clean pass.
+    const marshalAt=Math.max(1,Math.min(track.length,m.passed+(flagTime>=.64?1:0)))*gateSpacing-1.8;
+    const [cx,,cz]=offset(road(marshalAt),4.15,0);
     const wave=m.reducedMotion?0:Math.sin(Math.PI*flagTime/.64);
     const pole=.12+.96*wave,cy=.38;
     p.box(cx+.25,.31,cz,.32,.58,.34,'#cc8654');p.ball(cx+.25,.77,cz,.34,.36,.34,'#eed5a1');
@@ -229,55 +267,118 @@ function paperFlight(level){
   const target=[6,9,12][level],m=round(1,'goal');
   const presets=[[.54,.08,.69,.92],[.78,.08,.88,.92]];
   const panel=[[1.18,0],[-.50,1.14],[-1.06,1.00],[-.70,0]];
-  const bend=1.12,cosBend=Math.cos(bend),sinBend=Math.sin(bend);
+  const bend=1.12,foldLimit=5,epsilon=1e-8;
   const lerp=(a,b,t)=>a+(b-a)*t;
   // Flattened sheet coordinates map onto each swept wing of the base glider.
   function onWing(u,v){
     const across=(u-.5)*2;
     return [lerp(lerp(1.18,-.70,v),lerp(-.50,-1.06,v),across),across*lerp(1.14,1.00,v)];
   }
-  function panels(line){
-    const [x0,z0]=onWing(line[0],line[1]),[x1,z1]=onWing(line[2],line[3]);
+  function hinge([u0,v0,u1,v1]){
+    const [x0,z0]=onWing(u0,v0),[x1,z1]=onWing(u1,v1);
     const length=Math.hypot(x1-x0,z1-z0)||1,dx=(x1-x0)/length,dz=(z1-z0)/length;
     const distance=([x,z])=>(x-x0)*dz-(z-z0)*dx;
-    const inner=[],outer=[],hinge=[];
-    for(let i=0;i<panel.length;i++){
-      const a=panel[i],b=panel[(i+1)%panel.length],da=distance(a),db=distance(b);
-      if(da<=0)inner.push(a);
-      if(da>=0)outer.push(a);
-      if(da===0)hinge.push(a);
-      if(da*db<0){
-        const f=da/(da-db),seam=[lerp(a[0],b[0],f),lerp(a[1],b[1],f)];
-        inner.push(seam);outer.push(seam);hinge.push(seam);
+    return {distance,dx,dz,start:[x0,z0],end:[x1,z1]};
+  }
+  function splitPanel(polygon,crease){
+    const inner=[],outer=[];
+    for(let i=0;i<polygon.length;i++){
+      const a=polygon[i],b=polygon[(i+1)%polygon.length],da=crease.distance(a),db=crease.distance(b);
+      if(da<=epsilon)inner.push(a);
+      if(da>=-epsilon)outer.push(a);
+      if((da>epsilon&&db< -epsilon)||(da< -epsilon&&db>epsilon)){
+        const f=da/(da-db),point=[lerp(a[0],b[0],f),lerp(a[1],b[1],f)];
+        inner.push(point);outer.push(point);
       }
     }
-    // Rotating the outer panel around the actual crease preserves its length.
-    const lift=vertex=>{
-      const d=distance(vertex);
-      return [vertex[0]+dz*d*(cosBend-1),Math.abs(d)*sinBend,vertex[1]-dx*d*(cosBend-1)];
-    };
-    const area=points=>Math.abs(points.reduce((sum,a,i)=>{
-      const b=points[(i+1)%points.length];return sum+a[0]*b[1]-b[0]*a[1];
-    },0))/2;
-    return {inner,outer,hinge,lift,projected:area(inner)+cosBend*area(outer)};
+    return [inner,outer].filter(side=>side.length>=3);
   }
-  const dartArea=panels(presets[0]).projected,wideArea=panels(presets[1]).projected;
-  let shape=0,crease=presets[0],shownCrease=crease.slice(),airDrag=.025;
+  function foldAround(previous,crease,angle){
+    const origin=previous(crease.start),end=previous(crease.end);
+    const dx=end[0]-origin[0],dy=end[1]-origin[1],dz=end[2]-origin[2];
+    const length=Math.hypot(dx,dy,dz);
+    if(length<epsilon)return previous;
+    const [ax,ay,az]=[dx/length,dy/length,dz/length];
+    return point=>{
+      const d=crease.distance(point),before=previous(point);
+      if(d<=epsilon)return before;
+      // Follow the already-bent hinge locally, so crossed creases share an edge.
+      const pivot=previous([point[0]-d*crease.dz,point[1]+d*crease.dx]);
+      const [x,y,z]=before.map((value,i)=>value-pivot[i]);
+      const turn=angle*clip(point[1]/.13,0,1),c=Math.cos(turn),s=Math.sin(turn);
+      const parallel=(ax*x+ay*y+az*z)*(1-c);
+      return [
+        pivot[0]+x*c+(ay*z-az*y)*s+ax*parallel,
+        pivot[1]+y*c+(az*x-ax*z)*s+ay*parallel,
+        pivot[2]+z*c+(ax*y-ay*x)*s+az*parallel
+      ];
+    };
+  }
+  function buildWing(folds){
+    let cells=[panel],place=([x,z])=>[x,0,z];
+    const hinges=folds.map(({line,angle})=>{
+      const crease=hinge(line);
+      cells=cells.flatMap(polygon=>splitPanel(polygon,crease));
+      place=foldAround(place,crease,angle);
+      return crease;
+    });
+    const points=new Map(),edges=[];
+    const raised=point=>{
+      const key=point.join(',');
+      if(!points.has(key))points.set(key,place(point));
+      return points.get(key);
+    };
+    let projected=0;
+    const faces=cells.map(polygon=>{
+      const vertices=polygon.map(raised);
+      const folded=hinges.some(crease=>polygon.some(point=>crease.distance(point)>epsilon));
+      for(let i=0;i<polygon.length;i++){
+        const next=(i+1)%polygon.length;
+        if(hinges.some(crease=>Math.abs(crease.distance(polygon[i]))<epsilon&&
+          Math.abs(crease.distance(polygon[next]))<epsilon&&polygon.every(point=>crease.distance(point)<=epsilon))){
+          edges.push([vertices[i],vertices[next]]);
+        }
+      }
+      const [x,,z]=vertices[0];
+      for(let i=1;i<vertices.length-1;i++){
+        const [bx,,bz]=vertices[i],[cx,,cz]=vertices[i+1];
+        projected+=Math.abs((bx-x)*(cz-z)-(bz-z)*(cx-x))/2;
+      }
+      return {vertices,folded};
+    });
+    return {faces,edges,projected};
+  }
+  const angles=lines=>lines.map((line,index)=>({line,angle:index===0?bend:.8}));
+  const presetWings=presets.map(line=>buildWing(angles([line])));
+  const [dartArea,wideArea]=presetWings.map(wing=>wing.projected);
+  let preset=0,custom=[],shown=angles([presets[0]]),visualWing=presetWings[0],designWing=visualWing,airDrag=.025;
   let speed=8,angle=25,x=0,y=1,vx=0,vy=0,flying=false,best=0,pitch=angle*Math.PI/180,retrieval=null;
   const returnTime=.48;
   m.objective='Fly your paper plane past the '+target+' m flag.';
-  m.notice='Draw a crease, then throw.';
+  m.notice='Draw your folds, then throw.';
   m.canFold=()=>!flying&&!m.ended;
-  m.foldName=()=>['Dart','Wide wings','Your fold'][shape];
-  m.foldLines=()=>[crease.slice(),[1-crease[0],crease[1],1-crease[2],crease[3]]];
+  m.foldLimit=foldLimit;
+  m.foldCount=()=>custom.length;
+  m.foldName=()=>custom.length?custom.length+(custom.length===1?' fold':' folds'):['Dart','Wide wings'][preset];
+  const lines=()=>custom.length?custom:[presets[preset]];
+  m.foldLines=()=>lines().flatMap(([x1,y1,x2,y2])=>[[x1,y1,x2,y2],[1-x1,y1,1-x2,y2]]);
   function resetThrow(){
     if(x>0&&!m.reducedMotion)retrieval={x,y,pitch,time:0};
     x=0;y=1;
   }
-  function setCrease(line,preset){
-    shape=preset;crease=line;
-    const exposed=panels(line).projected;
-    airDrag=clip(.025+.027*(exposed-dartArea)/(wideArea-dartArea),.017,.067);
+  function applyDesign(){
+    const target=angles(lines());
+    designWing=custom.length?buildWing(target):presetWings[preset];
+    airDrag=clip(.025+.027*(designWing.projected-dartArea)/(wideArea-dartArea),.017,.067);
+    if(m.reducedMotion){shown=target;visualWing=designWing;}
+    else{
+      // Keep the outgoing crease just long enough for the paper to unfold.
+      const incoming=target.map(fold=>({line:fold.line,angle:shown.find(old=>old.line===fold.line)?.angle??0}));
+      const outgoing=shown.filter(fold=>!target.some(next=>next.line===fold.line)&&fold.angle>epsilon);
+      shown=[...incoming,...outgoing.slice(-2)];
+    }
+    resetThrow();
+    m.notice=m.foldName()+' · '+angle+'° · '+speed+' m/s';
   }
   m.drawFold=(x1,y1,x2,y2)=>{
     if(!m.canFold()||![x1,y1,x2,y2].every(Number.isFinite))return false;
@@ -293,11 +394,17 @@ function paperFlight(level){
     if(y2<y1||(y2===y1&&x2<x1)){[x1,x2]=[x2,x1];[y1,y2]=[y2,y1];}
     // Leave a narrow spine and wingtip so an edge gesture still makes a usable fold.
     const line=[clip(x1,.515,.975),clip(y1,.012,.988),clip(x2,.515,.975),clip(y2,.012,.988)];
-    setCrease(line,2);resetThrow();m.notice='Your fold · '+angle+'° · '+speed+' m/s';return true;
+    if(custom.some(fold=>fold.every((value,i)=>Math.abs(value-line[i])<.007)))return true;
+    if(custom.length>=foldLimit)return false;
+    custom.push(line);applyDesign();return true;
+  };
+  m.undoFold=()=>{
+    if(!m.canFold()||!custom.length)return false;
+    custom.pop();applyDesign();return true;
   };
   m.input=k=>{
     if(!m.canFold())return;
-    if(k==='act'){const next=shape===0?1:0;setCrease(presets[next],next);}
+    if(k==='act'){preset=custom.length?0:1-preset;custom=[];applyDesign();return;}
     if(k==='left'||k==='right')angle=clip(angle+(k==='right'?5:-5),10,75);
     if(k==='up'||k==='down')speed=clip(speed+(k==='up'?1:-1),5,16);
     resetThrow();
@@ -310,7 +417,21 @@ function paperFlight(level){
   };
   function settlePlane(dt){
     const f=m.reducedMotion?1:1-Math.exp(-14*dt);
-    for(let i=0;i<4;i++)shownCrease[i]=lerp(shownCrease[i],crease[i],f);
+    const target=angles(lines());
+    let changed=false,settled=true;
+    for(const fold of shown){
+      const goal=target.find(next=>next.line===fold.line)?.angle??0;
+      if(fold.angle!==goal){
+        fold.angle=lerp(fold.angle,goal,f);
+        if(Math.abs(fold.angle-goal)<.012)fold.angle=goal;
+        changed=true;
+      }
+      if(fold.angle!==goal)settled=false;
+    }
+    if(changed){
+      if(settled){shown=target;visualWing=designWing;}
+      else visualWing=buildWing(shown.filter(fold=>fold.angle>epsilon));
+    }
     const targetPitch=flying?Math.atan2(vy,vx):x===0?angle*Math.PI/180:0;
     pitch+=(targetPitch-pitch)*f;
   }
@@ -350,19 +471,18 @@ function paperFlight(level){
     }
     const flagX=origin+target*scale-follow;
     if(flagX>=-4.8&&flagX<=4.8)p.flag(flagX,.03,-.54,'#d7751c');
-    const wing=panels(m.reducedMotion?crease:shownCrease);
+    const wing=m.reducedMotion?designWing:visualWing;
     const cos=Math.cos(shownPitch),sin=Math.sin(shownPitch);
     const center=planeX-follow,height=Math.max(.21+shownY*scale,.04-1.18*sin);
     const world=([along,rise,z])=>[center+along*cos-rise*sin,height+along*sin+rise*cos,z];
     for(const side of [-1,1]){
-      const flat=([u,v])=>world([u,0,v*side]);
-      const raised=vertex=>{const [u,h,v]=wing.lift(vertex);return world([u,h,v*side]);};
-      const faces=(polygon,color)=>{
+      const reflect=([u,h,v])=>world([u,h,v*side]);
+      for(const {vertices,folded} of wing.faces){
+        const polygon=vertices.map(reflect);
+        const color=folded?(side<0?'#69a6ad':'#91bfc0'):(side<0?'#cbe1df':'#e4ece0');
         for(let i=1;i<polygon.length-1;i++)p.triangle(polygon[0],polygon[i],polygon[i+1],color);
-      };
-      faces(wing.inner.map(flat),side<0?'#cbe1df':'#e4ece0');
-      faces(wing.outer.map(raised),side<0?'#69a6ad':'#91bfc0');
-      if(wing.hinge.length>=2)p.beam(flat(wing.hinge[0]),flat(wing.hinge[1]),.026,'#486972');
+      }
+      for(const [a,b] of wing.edges)p.beam(reflect(a),reflect(b),.022,'#486972');
       p.triangle(world([1.18,0,0]),world([-.70,0,side*.036]),world([-.70,-.18,0]),'#70939b');
     }
   };

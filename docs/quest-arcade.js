@@ -35,7 +35,7 @@
   }
   function stop(keepWorld=false){session?.stop(keepWorld);session=null;}
   const text=(el,value)=>{if(el.textContent!==String(value))el.textContent=value;};
-  const artVersion={flight:'paper-fold',racecar:'kart-corners'};
+  const artVersion={flight:'paper-fold',racecar:'folds-and-kart'};
   const image=id=>'assets/arcade/'+id+'.webp?v='+(artVersion[id]??'design-tests');
   function home(focus=false){
     stop();const progress=readProgress();
@@ -122,10 +122,16 @@
     const mentor=q('.eq-mentor'),skip=q('[data-skip]'),lesson=q('.eq-lesson'),hint=q('[data-help-step]'),help=q('[data-help]'),desk=q('.eq-paper-desk');
     const foldDesk=desk?mountPaperFold(desk,{
       getLines:()=>model.foldLines(),
+      getCount:()=>model.foldCount(),
+      limit:model.foldLimit,
       onFold:(...points)=>{
         if(done||(started&&!playing)||!model.canFold()||!model.drawFold(...points))return false;
         if(!started)toggle(true,false);
         const oldStep=helpStep;advanceGuide('act');dirty=true;update('act',oldStep);return true;
+      },
+      onUndo:()=>{
+        if(done||(started&&!playing)||!model.undoFold())return false;
+        dirty=true;update();return true;
       }
     }):null;
     function displayGuide(){

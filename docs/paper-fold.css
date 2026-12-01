@@ -51,6 +51,8 @@
 .paper-fold.is-locked .paper-fold-sheet {touch-action:pan-y;cursor:default}
 .paper-fold p {font-size:.85rem;line-height:1.35;min-height:1.35em;margin:7px 0 0}
 .paper-fold .paper-fold-status {min-height:2.7em}
+.paper-fold-actions {min-width:0}
+#quest .paper-fold-undo {font-size:.8rem;padding:5px 8px;min-height:36px}
 .paper-fold-keys {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .paper-fold.is-keyboard .paper-fold-keys {position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:normal}
 @media (max-width:680px) {

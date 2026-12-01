@@ -36,3 +36,33 @@ test('wing creases change the distance at the same launch speed and angle', () =
   const wide = fly([.77, .1, .95, .87]);
   assert.ok(narrow > wide + 1);
 });
+
+test('folds accumulate in order and undo restores the previous design', () => {
+  const plane = paperPilot.create(0);
+  const first = [.59, .13, .68, .86];
+  const second = [.90, .16, .72, .90];
+  const lines = () => JSON.parse(JSON.stringify(plane.foldLines()));
+  assert.ok(plane.drawFold(...first));
+  const previous = lines();
+  assert.ok(plane.drawFold(...second));
+  assert.equal(plane.foldCount(), 2);
+  assert.deepEqual(lines().slice(0, 2), previous);
+  assert.equal(lines().length, 4);
+  assert.ok(plane.undoFold());
+  assert.deepEqual(lines(), previous);
+});
+
+test('a second crease changes the result of the same throw', () => {
+  function throwWith(extraFold) {
+    const plane = paperPilot.create(2);
+    assert.ok(plane.drawFold(.59, .13, .68, .86));
+    if (extraFold) assert.ok(plane.drawFold(.90, .16, .72, .90));
+    plane.input('up');
+    plane.input('up');
+    plane.input('test');
+    assert.equal(plane.undoFold(), false);
+    for (let i = 0; i < 180; i++) plane.step(1 / 60);
+    return parseFloat(plane.read()[3]);
+  }
+  assert.ok(Math.abs(throwWith(true) - throwWith(false)) >= .2);
+});

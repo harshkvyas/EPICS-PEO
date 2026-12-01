@@ -83,20 +83,21 @@ const questCoaches = {
         if(gate.endsWith('wet'))return 'Gate cleared! The next bend is wet. Brake early.';
         return 'Gate cleared! Aim for the '+lane.toLowerCase()+' lane next.';
       }
-      if(event==='act')return 'Hold Brake for the bend. Release it to speed up.';
+      if(event==='act'&&!m.skid)return 'Hold Brake for the bend. Release it to speed up.';
       if(event!=='feedback')return '';
-      if(m.notice.startsWith('Missed'))return 'You missed the gap. Change lanes before the cones.';
-      if(m.notice.startsWith('Slid'))return 'Wet tires lost grip. Brake earlier on the next wet turn.';
-      if(m.notice.startsWith('Ran wide'))return 'Too fast for that turn. Brake before the next tight bend.';
+      if(m.notice.startsWith('Back on'))return 'Back on the road. Line up for the next gate.';
+      if(m.notice.startsWith('Missed'))return m.skid?.cone!==undefined?'Cone hit! Change lanes before the cones.':'You missed the gap. Aim for the green strip.';
+      if(m.notice.startsWith('Slid'))return 'You slid off the wet road. Brake earlier next time.';
+      if(m.notice.startsWith('Ran wide'))return 'You slid off the road. Brake before the next tight bend.';
       return '';
     },
     win:(m,level)=>level?'Wet bends give your tires less grip. Slowing down helps.':'Tires need more grip on tight turns. Slowing down helps.',
     lose:m=>m.notice.startsWith('Time ran out')?'Time ran out. Release Brake on the straights.':
-      m.notice.startsWith('Missed')?'Choose your lane earlier so the kart reaches the gap.':
-      'Hold Brake before the sharp turn to keep your tires gripping.'
+      m.notice.startsWith('Missed')?'Out of lives. Steer toward the green gap earlier.':
+      'Out of lives. Brake before the tight turns.'
   },
   flight:{
-    goal:level=>'Draw a fold and fly past the '+[6,9,12][level]+'-meter flag.',
+    goal:level=>'Fold your plane and fly past the '+[6,9,12][level]+'-meter flag.',
     react(m,event,level){
       const short=/^(\d+(?:\.\d+)?) m!/.exec(m.notice);
       if(event==='feedback'&&short){
@@ -106,7 +107,7 @@ const questCoaches = {
         if(Number(short[1])>=target)return 'Just shy of the '+target+'-meter flag. '+next;
         return 'You flew '+short[1]+' meters. Aim for '+target+' meters. '+next;
       }
-      if(event==='act'||event==='feedback'&&m.notice.startsWith('Your fold ·'))return 'Both wings share your crease. Try a throw.';
+      if(event==='act')return m.foldCount()>0?'Add another fold, or throw to see how it flies.':'Draw a fold, or throw this preset.';
       if(event==='test')return 'Watch where the nose touches down.';
       return '';
     },

@@ -154,7 +154,7 @@
   .eq-paper-desk .paper-fold-mat{grid-row:1/4;grid-column:1;padding:7px}
   .eq-paper-desk .paper-fold-sheet{width:min(100%,140px)}
   .eq-paper-desk .paper-fold header{grid-column:2;align-self:end;display:grid;gap:6px}
-  .eq-paper-desk .paper-fold-status{grid-column:2;align-self:start}
+  .eq-paper-desk .paper-fold-actions{grid-column:2;align-self:start}
   .eq-paper-desk .paper-fold.is-keyboard .paper-fold-keys{grid-column:2}
   .eq-mentor{padding:7px 9px;gap:7px}
   .eq-pete{width:43px;height:43px}

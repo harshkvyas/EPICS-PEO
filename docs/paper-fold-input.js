@@ -1,5 +1,5 @@
 // Endpoints use sheet coordinates from 0 to 1, with the nose at the top.
-function mountPaperFold(container,{getLines,onFold}){
+function mountPaperFold(container,{getLines,getCount,limit,onFold,onUndo}){
   const root=document.createElement('section');
   root.className='paper-fold';
   root.setAttribute('aria-label','Paper folding table');
@@ -15,12 +15,15 @@ function mountPaperFold(container,{getLines,onFold}){
         <circle class="paper-fold-cursor" r="5"/>
       </svg>
     </div>
-    <p class="paper-fold-status" role="status">Drag a crease. The other wing mirrors it.</p>
+    <div class="paper-fold-actions">
+      <p class="paper-fold-status" role="status"></p>
+      <button type="button" class="paper-fold-undo">Undo fold</button>
+    </div>
     <p class="paper-fold-keys">Arrow keys move the point. Press Enter to start and finish a crease.</p>`;
   const sheet=root.querySelector('svg'),saved=sheet.querySelector('.paper-fold-creases');
   const preview=sheet.querySelector('.paper-fold-stroke'),mirror=sheet.querySelector('.paper-fold-mirror');
   const dots=sheet.querySelector('.paper-fold-ends'),cursor=sheet.querySelector('.paper-fold-cursor');
-  const status=root.querySelector('[role=status]'),keys=root.querySelector('.paper-fold-keys');
+  const status=root.querySelector('[role=status]'),keys=root.querySelector('.paper-fold-keys'),undo=root.querySelector('.paper-fold-undo');
   keys.id='paper-fold-keys-'+(++mountPaperFold.count);
   sheet.setAttribute('aria-describedby',keys.id);
   container.append(root);
@@ -55,9 +58,15 @@ function mountPaperFold(container,{getLines,onFold}){
     preview.setAttribute('d',path(line));mirror.setAttribute('d',path(mirrored(line)));
     locate(dots.children[0],[ax,ay]);locate(dots.children[1],[bx,by]);
   }
-  function refresh(){
+  function refresh(message){
     const next=getLines().map(path).join(' ');
     if(next!==lastPath){saved.setAttribute('d',next);lastPath=next;}
+    const count=getCount();
+    undo.disabled=locked||count===0;
+    const label=locked?'Folds locked for this throw.':count===0?'Drag to draw a fold.':
+      count===limit?count+' folds. Undo one to add another.':count+(count===1?' fold.':' folds.')+' Draw another.';
+    const nextStatus=message||label;
+    if(status.textContent!==nextStatus)status.textContent=nextStatus;
   }
   function clearDraft(){
     const id=owner;owner=null;start=null;updateDraft();
@@ -66,9 +75,8 @@ function mountPaperFold(container,{getLines,onFold}){
   function commit(){
     if(!start||locked)return;
     const fold=[...start,...point];clearDraft();
-    const applied=onFold(...fold);
-    refresh();
-    status.textContent=applied?'Crease folded on both wings.':'Draw a longer crease across the paper.';
+    const count=getCount(),applied=onFold(...fold);
+    refresh(!applied&&count<limit?'Draw a longer crease.':undefined);
   }
   function setLocked(value){
     value=Boolean(value);
@@ -77,8 +85,14 @@ function mountPaperFold(container,{getLines,onFold}){
     sheet.tabIndex=value?-1:0;
     sheet.setAttribute('aria-disabled',String(value));
     root.classList.toggle('is-locked',value);
-    status.textContent=value?'Fold set for this throw.':'Drag a crease. The other wing mirrors it.';
+    refresh();
   }
+  undo.addEventListener('click',()=>{
+    if(onUndo()){
+      if(getCount()===0)sheet.focus({preventScroll:true});
+      refresh();
+    }
+  },options);
   sheet.addEventListener('pointerdown',e=>{
     if(locked||owner!==null&&owner!=='keyboard'||e.button!==0||!e.isPrimary)return;
     e.preventDefault();sheet.focus({preventScroll:true});root.classList.remove('is-keyboard');

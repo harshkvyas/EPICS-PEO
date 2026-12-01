@@ -35,3 +35,31 @@ test('the same wet corner passes at low speed and skids wide at full speed', () 
   assert.equal(skid.bumps, 1);
   assert.match(skid.notice, /Slid on the wet bend/);
 });
+
+test('crashes spend one life, slide off the road, and reset until lives run out', () => {
+  const kart = boilerKart.create(0);
+  const step = () => kart.step(1 / 60, new Set());
+  let pose;
+  const painter = new Proxy({kart(...args) { pose = args; }}, {
+    get(target, property) { return target[property] ?? (() => {}); }
+  });
+  for (const lives of [2, 1, 0]) {
+    const gate = kart.read()[2].split(' ')[0];
+    const lane = gate === 'Left' ? 1 : -1;
+    Object.assign(kart, {dist:3.997, lane, x:lane*1.8, speed:8});
+    step();
+    assert.equal(kart.lives, lives);
+    assert.ok(kart.skid);
+    assert.equal(kart.ended, lives===0);
+    if (!lives) break;
+    const passed = kart.passed;
+    for (let frame = 0; frame < 42; frame++) step();
+    kart.draw(painter);
+    assert.ok(Math.abs(pose[0]) > 2.5, 'kart slides far enough to leave the asphalt');
+    for (let frame = 0; kart.skid && frame < 80; frame++) step();
+    assert.equal(kart.skid, null);
+    assert.equal(kart.lane, 0);
+    assert.equal(kart.passed, passed);
+    assert.equal(kart.speed, 6);
+  }
+});
