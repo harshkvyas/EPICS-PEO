@@ -7,7 +7,7 @@
   const legacyKey='engineer-quest-3d-v1',levelPrefix='engineer-quest-level:';
   const replacedGames=new Set(['ferry','water','fireflies','factory','flight','bridge']);
   const progressToken=(id,level)=>id+(replacedGames.has(id)?':design':'')+':'+level;
-  const memory=new Set(),guidedGames=new Set();
+  const memory=new Set();
   const levelsFor=game=>Array.from({length:game.levelCount??3},(_,i)=>i);
   const levelPoints=level=>(level+1)*100;
   const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
@@ -57,7 +57,7 @@
     root.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{filter=Number(b.dataset.filter);home();root.querySelector('[data-filter="'+filter+'"]').focus({preventScroll:true});});
     if(focus){const dest=root.querySelector('.eq-card[href="#'+lastGame+'"]')||root.querySelector('h1');dest.tabIndex=dest.tagName==='A'?0:-1;dest.focus();}
   }
-  function play(game,level,bowHeavy=false,retryTip=''){
+  function play(game,level,bowHeavy=false,retryTip='',practice=true,autoStart=false){
     let wins=completed(game);
     const levels=levelsFor(game);
     level??=levels.find(n=>!wins.has(n))??0;
@@ -82,9 +82,10 @@
     let lastScore=model.score,lastNotice=model.notice,nextPaint=0,earnedThisRound=false;
     const reward=levelPoints(level);
     const levelReward=()=>wins.has(level)?reward+' points earned':'First win earns '+reward+' points';
-    const steps=questTutorials[game.id],coach=questCoaches[game.id];
+    const tutorial=questTutorials[game.id],steps=typeof tutorial==='function'?tutorial(level):tutorial;
+    const coach=questCoaches[game.id];
     let reply=retryTip,replyUntil=5,replyMood='think';
-    let helpStep=0,guiding=!guidedGames.has(game.id);
+    let helpStep=0,practiceDone=false,cueWait=null,holdTime=0,practiceActivity=0;
     const labels={up:'↑',left:'←',down:'↓',right:'→',act:'Space',test:'E'};
     const buttons=Object.entries(roundControls).filter(([k])=>game.id!=='ferry'||k!=='test').map(([k,name])=>`
       <button data-input="${k}"><kbd>${labels[k]}</kbd><b>${name}</b></button>`).join('');
@@ -97,27 +98,30 @@
           </button>`).join('')}</div><p data-pit-tip="${kind}" aria-live="polite"></p>
       </fieldset>`).join(''):'';
     const objective=coach.goal(level,model);
+    const mentorMarkup=`<div class="eq-mentor${practice?' eq-practice':''}" id="game-lesson" hidden>
+      <span class="eq-pete" aria-hidden="true"></span>
+      <div class="eq-speech" role="status" aria-atomic="true"><strong class="eq-speaker">${practice?'Pete’s practice':'Pete'}</strong>
+        <div class="eq-lesson" hidden><p data-help-step></p></div><p class="eq-note" hidden></p>
+      </div>${practice?'<button data-skip>Skip practice</button><button class="eq-primary" data-practice-play hidden>Play level</button>':''}
+    </div>`;
     root.innerHTML=`<section class="eq-play">
       <header class="eq-play-head"><div><a href="#" class="eq-back">← All games</a><h1 tabindex="-1">${game.title}</h1><p class="eq-objective">${objective}</p><small data-level-points>${levelReward()}</small></div>
         <div class="eq-class"><label><span class="sr-only">Choose a level</span><select data-level>${levels.map(n=>`<option value="${n}" ${n===level?'selected':''}>${levelName(n)}</option>`).join('')}</select></label></div>
       </header>
       <div class="eq-room"><div class="eq-screen">
+        ${practice?mentorMarkup:''}
         <div class="eq-visuals">${game.id==='flight'?'<div class="eq-paper-desk"></div>':''}<div class="eq-viewport">
         <div class="eq-hud"><strong data-score></strong><span data-state>Ready</span></div>
         <canvas aria-label="${game.title} playing field" tabindex="0"></canvas>
+        ${practice?'<span class="eq-practice-spot" aria-hidden="true" hidden></span>':''}
         ${isKart?'<div class="eq-kart-dash"><span data-kart-speed></span><strong data-kart-cue hidden></strong></div>':''}
         </div></div>
-        <div class="eq-mentor" id="game-lesson" hidden>
-          <span class="eq-pete" aria-hidden="true"></span>
-          <div class="eq-speech" role="status" aria-atomic="true"><strong class="eq-speaker">Pete</strong>
-            <div class="eq-lesson" hidden><p data-help-step></p></div><p class="eq-note" hidden></p>
-          </div><button data-skip>Skip tips</button>
-        </div><div class="eq-overlay" hidden></div>
+        ${practice?'':mentorMarkup}<div class="eq-overlay" hidden></div>
         ${game.id==='ferry'?'<div class="eq-dock"><div class="eq-manifest" role="group" aria-label="Cargo bays">'+Array.from({length:4},(_,i)=>'<button data-bay="'+i+'"><small></small><b></b></button>').join('')+'</div><div class="eq-launchbar"><span data-launch-hint></span><button class="eq-primary" data-input="test">Sail</button></div></div>':''}
       </div><aside class="eq-console">
         <div class="eq-readings"></div>
-        <button class="eq-primary" data-start>Play</button>
-        <button class="eq-help" aria-controls="game-lesson" data-help>Show play tips</button>
+        <button class="eq-primary" data-start${practice?' hidden':''}>Play</button>
+        <button class="eq-help" data-help${practice?' hidden':''}>Practice again</button>
         <div class="eq-options"><button data-reset>Restart</button><button data-pace aria-pressed="${slow}">Slow play</button></div>
         ${isKart?`<details class="eq-pit" open><summary>Pit garage</summary>${partSets}</details>`:''}
       </aside></div>
@@ -167,7 +171,8 @@
     readings.innerHTML='<div><small></small><b></b></div><div><small></small><b></b></div>';
     const values=[...readings.querySelectorAll('small,b')];
     const bays=[...root.querySelectorAll('[data-bay]')];
-    const mentor=q('.eq-mentor'),skip=q('[data-skip]'),lesson=q('.eq-lesson'),hint=q('[data-help-step]'),help=q('[data-help]'),desk=q('.eq-paper-desk');
+    const mentor=q('.eq-mentor'),skip=q('[data-skip]'),practicePlay=q('[data-practice-play]'),spot=q('.eq-practice-spot');
+    const lesson=q('.eq-lesson'),hint=q('[data-help-step]'),help=q('[data-help]'),desk=q('.eq-paper-desk');
     const foldDesk=desk?mountPaperFold(desk,{
       getLines:()=>model.foldLines(),
       getCount:()=>model.foldCount(),
@@ -175,52 +180,63 @@
       onFold:(...points)=>{
         if(done||(started&&!playing)||!model.canFold()||!model.drawFold(...points))return false;
         if(!started)toggle(true,false);
-        const oldStep=helpStep;advanceGuide('act');dirty=true;update('act',oldStep);return true;
+        practiceActivity=.52;advanceGuide('act');dirty=true;update('act');return true;
       },
       onUndo:()=>{
         if(done||(started&&!playing)||!model.undoFold())return false;
         dirty=true;update();return true;
       }
     }):null;
+    const currentCue=()=>practice&&!practiceDone&&cueWait===null?steps[helpStep]:null;
     function displayGuide(){
-      const cue=guiding&&!model.ended&&!model.run&&(!desk||model.canFold())?steps[helpStep]:null;
-      const showReply=Boolean(reply)&&(!cue||elapsed<replyUntil);
-      mentor.hidden=done||(!cue&&!showReply);
-      lesson.hidden=!cue||showReply;note.hidden=!showReply;
-      skip.hidden=!guiding||model.ended;
-      help.hidden=guiding||model.ended;
-      help.setAttribute('aria-expanded',String(Boolean(cue)));
-      const mood=showReply?replyMood:'guide';
+      const cue=currentCue(),showReply=!practice&&Boolean(reply)&&elapsed<replyUntil;
+      mentor.hidden=done||!practice&&!showReply;
+      lesson.hidden=!practice;note.hidden=!showReply;
+      help.hidden=practice||playing||model.ended;
+      if(skip)skip.hidden=practiceDone;
+      if(practicePlay)practicePlay.hidden=!practiceDone;
+      const mood=practiceDone?'glad':showReply?replyMood:'guide';
       if(mentor.dataset.mood!==mood)mentor.dataset.mood=mood;
-      if(cue)text(hint,cue.text);
+      if(practice)text(hint,practiceDone?'Ready for the level!':cue?.text||'Watch what happens.');
       if(showReply)text(note,reply);
-      const marked=cue?.keys||[];
-      inputs.forEach(b=>b.classList.toggle('eq-cue-control',marked.includes(b.dataset.input)&&!(desk&&b.dataset.input==='act')));
+      const marked=cue?[...cue.keys,...(cue.tools||[])]:[];
+      inputs.forEach(b=>b.classList.toggle('eq-cue-control',marked.includes(b.dataset.input)));
       for(const b of bays)b.classList.toggle('eq-cue-control',marked.includes('act')&&b.lastChild.textContent==='Empty');
       desk?.classList.toggle('eq-fold-cue',marked.includes('act'));
+      if(spot){
+        const point=cue?.spot&&model.practicePoint?.();
+        spot.hidden=!point;
+        if(point){
+          const pos=new THREE.Vector3(...point).project(world.camera);
+          spot.style.left=(pos.x+1)*50+'%';spot.style.top=(1-pos.y)*50+'%';
+        }
+      }
+    }
+    function finishPractice(){
+      practiceDone=true;playing=false;started=true;cueWait=null;
+      clean();inputs.forEach(b=>b.disabled=true);dirty=true;
+      displayGuide();
+      practicePlay.focus({preventScroll:true});
+      practicePlay.scrollIntoView({block:'nearest',behavior:'instant'});
     }
     function nextCue(){
-      helpStep++;
-      if(helpStep===steps.length){guiding=false;guidedGames.add(game.id);}
-      displayGuide();
+      cueWait=null;holdTime=0;helpStep++;
+      if(helpStep===steps.length)finishPractice();else displayGuide();
     }
-    function advanceGuide(key,before){
-      if(!guiding)return;
-      const cue=steps[helpStep];
-      if(cue.keys.includes(key)&&(!cue.accept||cue.accept(model,key,before)))nextCue();
+    function acceptCue(cue){
+      if(cue.wait){cueWait=cue.wait;displayGuide();}else nextCue();
     }
-    function skipGuide(){
-      guiding=false;reply='';guidedGames.add(game.id);displayGuide();
+    function advanceGuide(key,before,dt=0){
+      const cue=currentCue();
+      if(!cue||!cue.keys.includes(key))return;
+      if(cue.ready&&!cue.ready(model))return;
+      if(cue.hold&&(holdTime+=dt)<cue.hold)return;
+      if(!cue.accept||cue.accept(model,key,before))acceptCue(cue);
     }
-    q('[data-skip]').onclick=()=>{skipGuide();canvas.focus({preventScroll:true});};
-    help.onclick=e=>{
-      guiding=true;reply='';helpStep=0;update();displayGuide();
-      if(e.detail>0){
-        if(foldDesk)desk.scrollIntoView({block:'nearest'});else showPlayArea();
-      }
-    };
+    if(skip)skip.onclick=practicePlay.onclick=()=>play(game,level,bowHeavy,'',false,true);
+    help.onclick=()=>play(game,level,bowHeavy);
     const clean=()=>{steer=null;steeringKeys.clear();held.clear();keyboard.clear();pointers.clear();taps.clear();inputs.forEach(b=>b.classList.remove('is-held'));};
-    function update(input,oldStep=helpStep){
+    function update(input){
       const read=model.read();read.forEach((v,i)=>text(values[i],v));
       if(kartSpeed){
         text(kartSpeed,Math.round(model.speed)+' m/s');
@@ -238,19 +254,18 @@
         sail.disabled=!launch.ready||(started&&!playing);
         text(launchHint,launch.label);
       }
-      score.hidden=model.goal===1&&!model.progressLabel;
+      score.hidden=practice||model.goal===1&&!model.progressLabel;
       text(score,model.progressLabel?.()??(model.score+' / '+model.goal+' '+model.unit));
-      while(guiding&&steps[helpStep].ready?.(model))nextCue();
+      const cue=currentCue();
+      if(cue?.ready?.(model))acceptCue(cue);
       // Let a successful guided action reveal the next move. For a miss, show
       // the consequence while the pieces are still where the child placed them.
       const gained=model.score>lastScore,changed=model.notice!==lastNotice;
-      if(oldStep!==helpStep&&guiding&&!model.run)reply='';
-      else if(!done&&(input||gained||changed)){
+      if(!practice&&!done&&(input||gained||changed)){
         const response=model.ended?(model.won?coach.win(model,level):coach.lose(model,level)):
           (gained&&coach.react(model,'point',level))||(changed&&coach.react(model,'feedback',level))||
           (input&&coach.react(model,input,level));
         if(response){reply=response;replyUntil=elapsed+5;replyMood=model.won||gained?'glad':'think';}
-        else if(input&&guiding)reply='';
       }
       displayGuide();
       foldDesk?.setLocked(!model.canFold()||(started&&!playing));
@@ -260,10 +275,10 @@
         if(!model.reducedMotion)score.animate([{transform:'scale(1.12)',background:'var(--gold)'},{transform:'scale(1)'}],{duration:350});
       } else if(model.notice!==lastNotice&&!model.ended)window.arcadeSound?.('tap');
       lastScore=model.score;lastNotice=model.notice;
-      text(state,done?(model.won?'Complete':'Try again'):playing&&!waitingForFocus()?(model.phaseLabel||'Playing'):started?'Paused':'Ready');
+      text(state,practice?'Practice':done?(model.won?'Complete':'Try again'):playing&&!waitingForFocus()?(model.phaseLabel||'Playing'):started?'Paused':'Ready');
     }
     function toggle(on,focusBoard=true){
-      if(done)return;
+      if(done||practiceDone)return;
       if(pit&&!started)pit.open=false;
       playing=on;started=true;clean();last=0;
       refreshPit();
@@ -291,7 +306,6 @@
         // Save on the winning move, even if the player leaves during its animation.
         if(model.won){
           if(isKart)window.arcadeSound?.('cheer');
-          guidedGames.add(game.id);
           wins=completed(game);earnedThisRound=!wins.has(level);
           if(earnedThisRound){save(game.id,level);wins.add(level);}
         }
@@ -326,11 +340,11 @@
       refreshLevels();
       const resultTip=model.won?coach.win(model,level):coach.lose(model,level);
       text(overlay.querySelector('.eq-takeaway p'),resultTip);
-      overlay.querySelector('[data-again]').onclick=()=>play(game,level,false,model.won?'':resultTip);
+      overlay.querySelector('[data-again]').onclick=()=>play(game,level,false,model.won?'':resultTip,false);
       const tryParts=overlay.querySelector('[data-equip-new]');
       if(tryParts)tryParts.onclick=()=>{
         kartSetup.engine=unlocked[0].id;kartSetup.wing=unlocked[1].id;
-        play(game,level);
+        play(game,level,false,'',false);
         root.querySelector('[data-part="'+unlocked[0].id+'"]')?.focus();
       };
       const next=overlay.querySelector('[data-next]');if(next)next.onclick=()=>play(game,levels.find(n=>!wins.has(n)));
@@ -338,25 +352,23 @@
     }
     function action(k){
       if(!playing||model.ended||!Object.hasOwn(roundControls,k))return;
-      const showMove=guiding&&!model.run&&(!desk||model.canFold());
-      const oldStep=helpStep;
-      const before=showMove?steps[helpStep].observe?.(model):undefined;
+      const cue=currentCue(),before=cue?.observe?.(model);
       model.input(k);if(k==='act')foldDesk?.refresh();
-      if(showMove)advanceGuide(k,before);
-      dirty=true;update(k,oldStep);
-      if(model.ended)advanceResult(0);
+      if(practice){practiceActivity=.58;advanceGuide(k,before);}
+      dirty=true;update(k);
+      if(model.ended&&!practice)advanceResult(0);
     }
     function showPlayArea(){
-      const {top,bottom}=canvas.getBoundingClientRect(),height=window.innerHeight;
-      if(top>=0&&bottom<=height)return;
+      const target=practice?mentor:canvas;
+      const {top}=target.getBoundingClientRect(),height=window.innerHeight;
+      if(top>=0&&controls.getBoundingClientRect().bottom<=height)return;
       const space=height-(controls.getBoundingClientRect().bottom-top);
       if(space>=0)window.scrollBy({top:top-Math.min(24,space/2),behavior:'instant'});
-      else canvas.scrollIntoView({block:'nearest',behavior:'instant'});
+      else target.scrollIntoView({block:'nearest',behavior:'instant'});
     }
     bays.forEach((b,i)=>b.onclick=()=>{
       if(!started)toggle(true);model.cursor=i;action('act');showPlayArea();
     });
-    const previousSteer=new Set();
     function frame(now){
       if(!canvas.isConnected)return;
       model.reducedMotion=motionPreference.matches;
@@ -375,15 +387,25 @@
           } else steeringKeys.add(steer.key);
         }
         const activeKeys=steer?new Set([...held,...steeringKeys]):held;
-        if(steer&&guiding){
-          const key=[...steeringKeys].find(k=>!previousSteer.has(k)&&steps[helpStep].keys.includes(k));
-          if(key)advanceGuide(key);
-        }
-        previousSteer.clear();
-        if(steer)for(const key of steeringKeys)previousSteer.add(key);
         const wasAnimating=Boolean(model.run||model.animating);
         let remaining=seconds;
-        for(let i=0;i<n&&!model.ended;i++){model.step(seconds/n,activeKeys);remaining-=seconds/n;}
+        const simulate=!practice||!needsSteering||activeKeys.size||practiceActivity>0||cueWait!==null;
+        if(simulate)for(let i=0;i<n&&!model.ended;i++){
+          model.step(seconds/n,activeKeys);remaining-=seconds/n;
+        }
+        if(practice){
+          practiceActivity=Math.max(0,practiceActivity-seconds);
+          const cue=currentCue();
+          if(cue?.hold){
+            const key=cue.keys.find(k=>activeKeys.has(k));
+            if(key)advanceGuide(key,undefined,seconds);else holdTime=0;
+          }
+          if(cueWait!==null){
+            if(model.ended)model.settle?.(seconds);
+            cueWait-=seconds;
+            if(cueWait<=0)nextCue();
+          }else if(model.ended&&!practiceDone)finishPractice();
+        }
         // Count actual simulation time so a quick touch cannot fall between frames.
         for(const [key,left] of taps){
           if(left>seconds)taps.set(key,left-seconds);
@@ -393,7 +415,7 @@
           steer.minimum=Math.max(0,steer.minimum-seconds);
           if(steer.released&&!steer.minimum)steer=null;
         }
-        if(model.ended)advanceResult(Math.max(0,remaining));
+        if(model.ended&&!practice)advanceResult(Math.max(0,remaining));
         if(wasAnimating&&!model.run&&!model.animating)dirty=true;
         uiTime+=dt;if(uiTime>.09){update();uiTime=0;}
       }
@@ -401,6 +423,7 @@
       const drawDue=!world.ctx||now+.1>=nextPaint;
       if(dirty||(running&&!idlePuzzle&&drawDue)){
         world.draw(model,elapsed);dirty=false;
+        if(practice&&spot&&!spot.hidden)displayGuide();
         // Keep the software renderer on a 24 Hz clock, even on a 60 or 90 Hz display.
         if(world.ctx&&drawDue){
           const interval=1000/24;
@@ -440,7 +463,7 @@
         if(done||(started&&!playing))return;
         if(!started)toggle(true);
         if(!continuous(k))action(k);
-        else if(e.detail===0){taps.set(k,.14);press(k,b);}
+        else if(e.detail===0){taps.set(k,practice?.22:.14);press(k,b);}
         if(e.detail>0)showPlayArea();
       };
     }
@@ -559,7 +582,7 @@
       }
     }
     q('[data-level]').onchange=e=>play(game,Number(e.target.value));
-    start.onclick=e=>{toggle(!playing);if(playing&&e.detail>0)showPlayArea();};q('[data-reset]').onclick=()=>play(game,level,bowHeavy);
+    start.onclick=e=>{toggle(!playing);if(playing&&e.detail>0)showPlayArea();};q('[data-reset]').onclick=()=>play(game,level,bowHeavy,'',practice);
     const example=q('a[href="#ferry/bow-heavy"]');
     if(example)example.onclick=e=>{if(location.hash===example.hash){e.preventDefault();play(game,0,true);}};
     q('[data-pace]').onclick=e=>{slow=!slow;e.currentTarget.setAttribute('aria-pressed',slow);};
@@ -571,11 +594,11 @@
       root.removeEventListener('pointerdown',beginPointer,true);root.removeEventListener('click',preventRetargetedClick,true);root.removeEventListener('keydown',returnToGame,true);
       document.removeEventListener('visibilitychange',visibility);}};
     update();displayGuide();world.draw(model,0);raf=requestAnimationFrame(frame);
-    if(previousTop!==undefined&&previousTop<window.innerHeight&&previousTop+canvas.clientHeight>0)
+    if(!practice&&previousTop!==undefined&&previousTop<window.innerHeight&&previousTop+canvas.clientHeight>0)
       window.scrollBy({top:canvas.getBoundingClientRect().top-previousTop,behavior:'instant'});
     else if(matchMedia('(max-width:720px)').matches)q('.eq-play-head').scrollIntoView({block:'start',behavior:'instant'});
     else window.scrollTo({top:0,behavior:'instant'});
-    q('h1').focus({preventScroll:true});
+    if(autoStart)toggle(true);else q('h1').focus({preventScroll:true});
   }
   function route(initial=false){
     const hash=location.hash.slice(1);

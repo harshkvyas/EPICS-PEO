@@ -1,69 +1,71 @@
-// Each cue uses the controls of the round the child is already playing.
+// Pete gives one move at a time in an unscored copy of the level.
 const questTutorials = {
   racecar: [
-    {text:'See the big arrows? Hold Brake before the turn.',keys:['act']},
-    {text:'Steer through the gap between cones.',keys:['left','right'],ready:m=>m.score>0}
+    {text:'Tap Left or Right to change lanes.',keys:['left','right'],observe:m=>m.lane,accept:(m,k,before)=>m.lane!==before},
+    {text:'Hold Brake to slow the kart.',keys:['act'],hold:.18,wait:.24}
   ],
   flight: [
-    {text:'Draw a crease on one wing.',keys:['act'],accept:m=>m.canFold()},
-    {text:'Throw toward the flag.',keys:['test']}
+    {text:'Draw a fold on the paper, or tap Change fold.',keys:['act']},
+    {text:'Tap Throw. Watch what your fold does.',keys:['test'],wait:1.10}
   ],
   ferry: [
-    {text:'Tap empty spots to load your crates.',keys:['act'],accept:m=>m.launchState().ready,ready:m=>m.launchState().ready},
-    {text:'Tap Sail to see how the boat holds up.',keys:['test'],accept:m=>Boolean(m.run)}
+    {text:'Tap empty spots to load the crates.',keys:['act'],ready:m=>m.launchState().ready},
+    {text:'Tap Sail. Watch which end dips.',keys:['test'],wait:1.08}
   ],
   lander: [
-    {text:'Let it fall a little, then tap Thrust.',keys:['act']},
-    {text:'Steer gently toward the landing pad.',keys:['left','right'],ready:m=>m.won}
+    {text:'Hold Left or Right to fire a side jet.',keys:['left','right'],hold:.16},
+    {text:'Hold Thrust to slow your fall.',keys:['act'],hold:.16,wait:.30}
   ],
   construction: [
-    {text:'Add a cable across one empty space.',keys:['act'],observe:m=>m.read()[1],accept:(m,k,before)=>m.read()[1]!==before},
-    {text:'Test the frame and watch the roof.',keys:['test'],accept:m=>Boolean(m.run)}
+    {text:'Tap a space to add a cable.',keys:['act'],observe:m=>m.read()[1],accept:(m,k,before)=>m.read()[1]!==before},
+    {text:'Tap Test frame. Watch which way it leans.',keys:['test'],accept:m=>Boolean(m.run),wait:.94}
   ],
-  bridge: [
-    {text:'Tap a gold spot to add a part.',keys:['act']},
-    {text:'Tap Test bridge to send the cart.',keys:['test']}
+  bridge: level=>[
+    {text:['Tap a gold spot to add a pier.','Pick a slant, then add a brace at a gold mark.','Tap a gold spot on a bank to add an anchor.'][level],
+      keys:['act'],tools:level===1?['up','down']:[],spot:true,
+      accept:level===2?m=>!m.read()[1].startsWith('0'):undefined},
+    level===2
+      ?{text:'Tap a spot on the deck to hang a short cable.',keys:['act'],accept:m=>!m.read()[3].startsWith('0'),wait:.50}
+      :{text:'Tap Test bridge to send the cart.',keys:['test'],wait:.83}
   ],
   'train-yard': [
-    {text:'Turn a track so its ends line up.',keys:['act']},
-    {text:'Send the train and follow its wheels.',keys:['test'],accept:m=>Boolean(m.run)}
+    {text:'Tap a track tile to turn it.',keys:['act']},
+    {text:'Tap Send train. Watch where it goes.',keys:['test'],wait:.94}
   ],
   marble: [
-    {text:'Tilt toward the first gold ring.',keys:['up','right','down','left']},
-    {text:'Tilt the other way to slow the marble.',keys:['up','right','down','left']}
+    {text:'Hold an arrow to roll the marble.',keys:['up','right','down','left'],hold:.18},
+    {text:'Tilt the other way to slow it down.',keys:['up','right','down','left'],hold:.18,wait:.32}
   ],
   garden: [
-    {text:'Pick a jug and fill it.',keys:['act'],observe:m=>m.drawn,accept:(m,k,before)=>m.drawn>before,ready:m=>m.jugs.some(v=>v>0)},
-    {text:'Pour its water into the other jug.',keys:['test'],observe:m=>m.jugs[m.cursor],accept:(m,k,before)=>m.jugs[m.cursor]<before}
+    {text:'Tap Fill jug to fill the chosen jug.',keys:['act'],ready:m=>m.jugs.some(v=>v>0)},
+    {text:'Tap Pour to move water into the other jug.',keys:['test'],observe:m=>m.jugs[m.cursor],accept:(m,k,before)=>m.jugs[m.cursor]<before,wait:.88}
   ],
-  water: [
-    {text:'Tap a gate. See where it points.',keys:['act']},
-    {text:'Release the litter. Watch where it floats.',keys:['test'],accept:m=>m.testing}
+  water: level=>[
+    {text:level?'Tap a gate. Watch which way it points.':'Tap the gold gate to turn it.',keys:['act'],spot:true},
+    {text:'Tap Release litter. Follow a piece.',keys:['test'],accept:m=>m.testing,wait:1.08}
   ],
   solar: [
-    {text:'Point the panel at the sun.',keys:['right','left']},
-    {text:'Follow the sun as the battery fills.',keys:[],ready:m=>m.charge>=3}
+    {text:'Hold a tilt button to turn the panel toward the sun.',keys:['right','left'],hold:.18,wait:1.05}
   ],
   fireflies: [
-    {text:'Make a firefly blink. Follow its wire.',keys:['left','up','right','down']},
-    {text:'Pick up its plug.',keys:['act']},
-    {text:'Blink another firefly, then trade their plugs.',keys:['left','up','right','down','act'],observe:m=>m.read()[3],accept:(m,k,before)=>k==='act'&&m.read()[3]!==before}
+    {text:'Tap an arrow to blink a firefly.',keys:['left','up','right','down'],wait:.40},
+    {text:'Tap Swap plug to pick up the wire it lights.',keys:['act'],wait:.44}
   ],
   rover: [
-    {text:'Drive one square toward a crate.',keys:['up','right','down','left'],observe:m=>m.rover,accept:(m,k,before)=>m.rover!==before},
-    {text:'Get behind a crate. Push it one square.',keys:['up','right','down','left'],accept:m=>m.pushes>0,ready:m=>m.pushes>0}
+    {text:'Tap an arrow to drive a square.',keys:['up','right','down','left'],observe:m=>m.rover,accept:(m,k,before)=>m.rover!==before},
+    {text:'Get behind a crate and push it one square.',keys:['up','right','down','left'],ready:m=>m.pushes>0,wait:.28}
   ],
   circuit: [
-    {text:'Tap a wire to turn it.',keys:['act']}
+    {text:'Tap the gold wire to turn it.',keys:['act'],spot:true,wait:1.24}
   ],
   factory: [
-    {text:'Move the bins. Watch their shapes.',keys:['act'],observe:m=>m.layout,accept:(m,k,before)=>m.layout!==before,ready:m=>m.running},
-    {text:'Start the belt.',keys:['test'],accept:m=>m.running,ready:m=>m.running},
-    {text:'Aim the slide at the matching bin.',keys:['left','right'],accept:m=>m.score>0,ready:m=>m.score>0}
+    {text:'Tap Move bins to change their order.',keys:['act'],observe:m=>m.layout,accept:(m,k,before)=>m.layout!==before},
+    {text:'Tap Start belt to send the first shape.',keys:['test'],accept:m=>m.running,wait:.37},
+    {text:'Move the slide toward the bin with the same shape.',keys:['left','right'],observe:m=>m.lane,accept:(m,k,before)=>m.lane!==before,wait:.70}
   ],
   balance: [
     {text:'Tap a gear to change its size.',keys:['left','right']},
-    {text:'Run the machine. Watch the blue gear.',keys:['act']}
+    {text:'Tap Run machine. Watch the blue gear.',keys:['act'],wait:.88}
   ]
 };
 

@@ -1466,6 +1466,7 @@ function bridgeSpan(level){
   ][level];
   m.notice=suspension?'Tap a bank to add an anchor.':truss?'Pick a brace shape and tap a section.':'Tap a gold spot to put a pier under the beam.';
   m.controls=truss?{up:'╱ Brace',down:'╲ Brace',act:'Change brace'}:{act:suspension?'Add or remove':'Change pier'};
+  m.practicePoint=()=>[xs[m.cursor],truss?1.04:suspension?1.45:.10,.68];
   m.selectBay=x=>{
     if(m.run||m.ended)return false;
     const i=xs.reduce((best,value,j)=>Math.abs(x-value)<Math.abs(x-xs[best])?j:best,0);
@@ -2073,6 +2074,7 @@ function creek(level){
   const direction=dir=>dir<0?'left':dir>0?'right':'straight';
   const title=kind=>kind===bottle?'Bottle':'Can';
   const bankName=lane=>lane<2?'Left':lane>2?'Right':'Middle';
+  m.practicePoint=()=>[xFor(gates[m.cursor].lane),.15,rows[gates[m.cursor].row]-.38];
   function resetBatch(){
     batch=setup.waves[wave].map((kind,i)=>({kind,i,lane:2,x:0,z:inlet,wait:i*spacing,row:0,arrival:0,done:false}));
     for(const n of baskets){n.items=n.saved.slice();n.flash=0;n.warning=false;}
@@ -2634,6 +2636,7 @@ function circuit(level){
   Object.assign(m,{cursor:0,animating:false,bulbLit:false,moves:0});
   if(level===2)m.view={aim:.57,frame:3.35};
   m.objective=['Turn the wire to light the lamp.','Line up both wires to light the lamp.','Turn the three corners to finish the loop.'][level];
+  m.practicePoint=()=>[tiles[m.cursor].center[0],.28,tiles[m.cursor].center[1]];
   m.selectTile=(x,z)=>{
     const index=tiles.findIndex(({center})=>Math.hypot(center[0]-x,center[1]-z)<.79);
     if(index<0)return false;

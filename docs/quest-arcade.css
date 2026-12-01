@@ -135,6 +135,15 @@
 .eq-result .eq-pete{width:48px;height:48px}
 .eq-screen .eq-mentor .eq-note,.eq-lesson p{font:700 clamp(1.3rem,2.2vw,1.85rem)/1.18 var(--brand-body);color:var(--ink)}
 .eq-main .eq-mentor button{flex:none;padding:4px;min-height:42px;background:transparent;border:0;text-decoration:underline;font-size:.85rem}
+.eq-screen .eq-practice{border-left:0;border-top:4px solid var(--gold);border-bottom:1px solid var(--steam)}
+.eq-practice .eq-speech{flex:1;min-width:0}
+.eq-main .eq-practice [data-practice-play]{padding:7px 11px;background:var(--gold);border:1px solid var(--aged);text-decoration:none}
+.eq-main .eq-practice [data-practice-play]:hover{background:var(--ink);color:var(--paper)}
+.eq-practice-spot{position:absolute;z-index:1;width:38px;height:38px;transform:translate(-50%,-50%);border-radius:50%;border:3px solid #fff2c5;box-shadow:0 0 0 2px #654819,0 0 0 7px #e0ad4d66;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+  .eq-practice-spot{animation:eq-practice-pulse 1.2s ease-in-out infinite alternate}
+  @keyframes eq-practice-pulse{to{box-shadow:0 0 0 2px #654819,0 0 0 12px #e0ad4d10}}
+}
 .eq-screen .eq-hud{z-index:1}
 .eq-hud [data-state]{margin-left:auto}
 .eq-card h3{margin:0}
