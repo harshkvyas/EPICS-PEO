@@ -10,7 +10,7 @@ const questTutorials = {
   ],
   ferry: [
     {text:'Tap empty spots to load your crates.',keys:['act'],accept:m=>m.launchState().ready,ready:m=>m.launchState().ready},
-    {text:'Tap Sail and watch both ends.',keys:['test'],accept:m=>Boolean(m.run)}
+    {text:'Tap Sail to see how the boat holds up.',keys:['test'],accept:m=>Boolean(m.run)}
   ],
   lander: [
     {text:'Let it fall a little, then tap Thrust.',keys:['act']},

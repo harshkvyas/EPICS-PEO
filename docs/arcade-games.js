@@ -638,11 +638,14 @@ function paperFlight(level){
 }
 
 function ferry(level){
-  const manifests=[[1,2],[4,1,2],[1,3,4,2]],mass=manifests[level];
+  const manifests=[[1,2],[4,3,1],[1,4,5,2]],mass=manifests[level];
   const arms=[-2,-1,1,2],positions=arms.map(arm=>arm*1.3),holds=Array(4).fill(null);
-  const twoPorts=level===2,limit=twoPorts?1:0;
-  const m=round(twoPorts?2:1,twoPorts?'stops':'stop');
-  Object.assign(m,{cursor:0,next:0,lifted:null,run:null,unloaded:false,angle:0});
+  const roughWater=level===1,deliveries=level===2?[0,3]:[];
+  const m=round(deliveries.length+1,'checks');
+  Object.assign(m,{cursor:0,next:0,lifted:null,run:null,delivered:0,angle:0});
+  const unloaded=id=>deliveries.some((crate,index)=>crate===id&&index<m.delivered);
+  const trimLimit=()=>m.delivered===2?2:level?1:0;
+  const shelf=slot=>roughWater&&Math.abs(arms[slot])===2?.31:0;
   const deckHeight=.72,hullHalf=3.5;
   let sailing=0;
   const ease=(value,start,end)=>{
@@ -651,26 +654,32 @@ function ferry(level){
   };
   m.objective=[
     'Balance both crates so the boat stays level.',
-    'Balance three crates. A crate near an end tips the boat more.',
-    'Keep the boat steady even after the gold crate comes off.'
+    'Keep heavy crates low. Then sail through a wave.',
+    'Deliver the gold crate, then the green one. Stay steady at both docks.'
   ][level];
-  const bay=i=>['Back end','Back center','Front center','Front end'][i];
+  const bay=i=>(roughWater?['Back high','Back low','Front low','Front high']:['Back end','Back center','Front center','Front end'])[i];
   const weight=id=>mass[id]+(mass[id]===1?' ton':' tons');
-  const moment=()=>holds.reduce((sum,id,i)=>sum+(id===null||m.unloaded&&id===0?0:mass[id]*arms[i]),0);
+  const cargoName=id=>deliveries.includes(id)?(id===0?'Gold':'Green'):'';
+  const cargoLabel=id=>[cargoName(id),weight(id)].filter(Boolean).join(', ');
+  const moment=()=>holds.reduce((sum,id,i)=>sum+(id===null||unloaded(id)?0:mass[id]*arms[i]),0);
   const testTrim=load=>-clip(Math.atan(load*.081),-.38,.38);
-  const describe=v=>v===0?'Level':v<0?'Back dips':'Front dips';
-  const balanceHint=v=>v===0?'Both ends are level.':'The '+(v<0?'back':'front')+' dips.';
-  const color=id=>twoPorts&&id===0?'#F3C352':['#846844','#4e818c','#b66744','#668179'][id];
+  // In this model, heavier cargo above deck amplifies the same wave's pitch.
+  const waveSwing=()=>.07+holds.reduce((sum,id,i)=>sum+(id!==null&&shelf(i)?mass[id]*.034:0),0);
+  const swellTime=1.65;
+  const describe=v=>v===0?'Level':Math.abs(v)<=trimLimit()?'Steady':v<0?'Back dips':'Front dips';
+  const balanceHint=v=>v===0?'Both ends are level.':Math.abs(v)<=trimLimit()?'The boat looks steady.':'The '+(v<0?'back':'front')+' dips.';
+  const color=id=>({Gold:'#f3c352',Green:'#548a67'})[cargoName(id)]??['#846844','#4e818c','#b66744'][id];
   // The crane uses the empty quay pad as temporary storage when exchanging two crates.
-  const quay=-1,exchange=-2,quayZ=-1.94;
+  const quay=-1,exchange=-2,goldDock=-3,quayZ=-1.94;
   const spots=mass.map(()=>({slot:quay,raised:false})),transfers=[];
   const crateHeight=id=>.39+mass[id]*.115;
   const quayX=id=>-2.62+1.51*id;
   let hook={x:quayX(0),y:2.22,z:quayZ},testHoistSpeed=1;
   function poseAt(id,{slot,raised}){
-    if(slot<0)return {x:slot===quay?quayX(id):3.56,y:.36,z:quayZ,roll:0};
+    if(slot<0)return {x:slot===quay?quayX(id):slot===goldDock?quayX(0):3.56,y:.36,z:quayZ,roll:0};
     const x=positions[slot],a=m.angle,c=Math.cos(a),s=Math.sin(a);
-    return {x:x*c-.11*s,y:deckHeight+x*s+.11*c+(raised?.83:0),z:0,roll:raised?0:a};
+    const height=.11+shelf(slot);
+    return {x:x*c-height*s,y:deckHeight+x*s+height*c+(raised?.83:0),z:0,roll:raised?0:a};
   }
   const mix=(a,b,f)=>a+(b-a)*f;
   function cargoPose(){
@@ -725,7 +734,7 @@ function ferry(level){
   }
   m.manifest=()=>holds.map((id,i)=>({
     bay:bay(i),
-    cargo:id===null||m.unloaded&&id===0?'Empty':(twoPorts&&id===0?'Gold, ':'')+weight(id),
+    cargo:id===null||unloaded(id)?'Empty':cargoLabel(id),
     lifted:m.lifted===i
   }));
   m.launchState=()=>{
@@ -746,7 +755,7 @@ function ferry(level){
       if(m.next<mass.length){m.notice='Load the other crates before you sail.';return;}
       if(m.lifted!==null){m.notice='Set the crate down before you sail.';return;}
       testHoistSpeed=clip(transfers.reduce((sum,job)=>sum+job.duration-job.age,0)/.55,1,3.5);
-      m.score=0;m.run={phase:'check',time:0};m.phaseLabel='Sailing';m.notice='Watch the front and back of the boat.';return;
+      m.score=0;m.run={phase:'check',time:0};m.phaseLabel='Leaving the dock';m.notice='Watch the front and back of the boat.';return;
     }
     if(k!=='act')return;
     const bayIndex=m.cursor,id=holds[bayIndex];
@@ -772,62 +781,80 @@ function ferry(level){
     },0);
     const dockAngle=-clip(supported*.031,-.23,.23);
     const restoring=run&&(run.phase==='sinking'&&run.time>=2.08||run.phase==='listing'&&run.time>=.22);
-    const angle=run&&!restoring?testTrim(supported):dockAngle;
+    const swell=run?.phase==='swell'&&!m.reducedMotion?waveSwing()*Math.sin(2*Math.PI*run.time/swellTime):0;
+    const angle=run&&!restoring?testTrim(supported)+swell:dockAngle;
     m.angle=m.reducedMotion?angle:m.angle+(angle-m.angle)*(1-Math.exp(-5*dt));
     if(!run)return;
     run.time+=dt;
-    if(run.phase!=='check'){
+    if(run.phase==='listing'||run.phase==='sinking'){
       if(run.phase==='sinking'&&run.time>=2.08)m.phaseLabel='Returning to dock';
       if(!m.reducedMotion&&run.time<(run.phase==='sinking'?2.80:.72))return;
-      if(m.unloaded)moveCrate(0,holds.indexOf(0));
-      m.unloaded=false;m.score=0;m.run=null;m.phaseLabel='Back at the dock';
-      m.notice=run.heavy>0?'The front dipped. Move a crate toward the back.':'The back dipped. Move a crate toward the front.';
+      for(const id of deliveries)if(unloaded(id))moveCrate(id,holds.indexOf(id));
+      m.delivered=0;m.score=0;m.run=null;m.phaseLabel='Back at the dock';
+      const hint=run.heavy>0?'The front dipped. Move a crate toward the back.':'The back dipped. Move a crate toward the front.';
+      m.notice=run.lastCargo?run.lastCargo+' crate off. '+hint:hint;
       return;
     }
-    if(transfers.length||run.time<(m.reducedMotion?.32:1))return;
-    const after=m.unloaded;
-    if(Math.abs(v)>limit){
+    if(run.phase==='swell'){
+      if(!m.reducedMotion&&run.time<swellTime)return;
+      m.run=null;
+      if(Math.abs(testTrim(v))+waveSwing()>.23){
+        m.phaseLabel='Back at the dock';
+        m.notice='The wave rocked the boat too much. Move a heavy crate to a low spot.';
+        return;
+      }
+      m.takeaway='Keeping heavy crates low helped the boat stay steady when the wave hit.';
+    }else if(transfers.length||run.time<(m.reducedMotion?.32:1))return;
+    else if(Math.abs(v)>trimLimit()){
       // A small trim error leaves the model afloat. The breakaway joint only
       // releases when the low end of the deck reaches the test tank's water.
       const flooded=hullHalf*Math.abs(Math.sin(testTrim(v)))>=deckHeight;
       const end=v<0?'back':'front';
       run.phase=flooded?'sinking':'listing';run.time=0;run.heavy=Math.sign(v);
+      if(m.delivered)run.lastCargo=cargoName(deliveries[m.delivered-1]);
       m.phaseLabel=flooded?'Sinking':'Tipping';
       m.notice=flooded?'The '+end+' dipped underwater. The boat is sinking.':'The '+end+' dipped.';
       return;
-    }
-    if(twoPorts&&!after){
-      m.point('The boat is steady. Watch the gold crate come off.');m.unloaded=true;m.run.time=0;
-      testHoistSpeed=1;moveCrate(0,exchange);return;
+    }else if(roughWater){
+      run.phase='swell';run.time=0;m.phaseLabel='Here comes a wave';
+      m.notice='Watch how much the boat rocks.';return;
+    }else if(m.delivered<deliveries.length){
+      const id=deliveries[m.delivered++];
+      const name=cargoName(id).toLowerCase();
+      m.point('The boat is steady. Watch the '+name+' crate come off.');
+      run.time=0;testHoistSpeed=1;
+      m.phaseLabel=id===0?'Gold dock':'Green dock';
+      moveCrate(id,id===0?goldDock:exchange);return;
     }
     m.run=null;m.phaseLabel='';m.settleFor=.85;
-    if(twoPorts)m.takeaway='Keeping the gold crate near the center helped the boat stay steady.';
-    else if(level===0)m.takeaway='The lighter crate balanced the heavier one from twice as far away.';
-    else m.takeaway='A crate near an end tips the boat more than one near the center.';
-    m.point(twoPorts?'The boat stayed steady at both stops.':'The boat stayed level.');
+    if(deliveries.length)m.takeaway='Each time a crate came off, the weight shifted. Your plan kept the boat steady from start to finish.';
+    if(!level)m.takeaway='The lighter crate balanced the heavier one from twice as far away.';
+    m.point(deliveries.length?'Both crates delivered safely!':roughWater?'The boat rode out the wave!':'The boat stayed level.');
   };
   m.settle=dt=>{sailing=Math.min(.85,sailing+dt);};
   m.read=()=>{
     const at=holds[m.cursor],next=m.next<mass.length;
-    const cargo=next?weight(m.next):at===null||m.unloaded&&at===0?'Empty':(twoPorts&&at===0?'Gold, ':'')+weight(at);
-    return [next?'Next crate':bay(m.cursor),cargo,'Boat balance',describe(moment())];
+    const cargo=next?cargoLabel(m.next):at===null||unloaded(at)?'Empty':cargoLabel(at);
+    return [next?'Next crate':bay(m.cursor),cargo,'Boat balance',m.run?.phase==='swell'?'Rocking':describe(moment())];
   };
   m.draw=(p,t)=>{
     p.base(9.7,5.7,['#70acb2','#5d9aaa','#568d9e'][level],'#557d8a');waves(p,t);
     p.box(0,.16,-2.05,9.68,.34,1.52,level?'#888780':'#8d7761');
-    if(level===1)for(const x of [-4.5,4.5]){
+    if(roughWater)for(const x of [-4.5,4.5]){
       p.box(x,.78,-2.62,.56,.86,.40,'#9e654c');
       for(let i=0;i<3;i++)p.box(x,.52+i*.24,-2.401,.53,.06,.045,'#d5a776');
       p.box(x,1.23,-2.62,.62,.09,.49,'#4d6367');
     }
-    if(twoPorts){
-      // Gold rails identify the dock where the first crate comes off.
-      for(const x of [2.98,4.12]){
-        p.box(x,.60,-2.48,.085,.48,.085,'#d4a754');
-        p.box(x,.60,-1.4,.085,.48,.085,'#d4a754');
-        p.box(x,.83,-1.94,.075,.076,1.13,'#f7ce68');
+    if(deliveries.length)for(const [i,dock] of [[0,quayX(0)],[1,3.56]]){
+      const paint=i?'#6eb88f':'#f7ce68';
+      p.box(dock,.37,-1.94,1.31,.027,1.35,paint);
+      for(const x of [dock-.65,dock+.65]){
+        p.box(x,.60,-2.51,.085,.48,.085,paint);
+        p.box(x,.60,-1.37,.085,.48,.085,paint);
+        p.box(x,.83,-1.94,.075,.076,1.2,paint);
       }
-      p.box(3.55,.365,-2.47,1.2,.065,.14,'#685740');
+      const active=m.delivered===i+1&&m.run?.phase==='check';
+      if(active)p.ball(dock,.92,-2.51,.23,.23,.23,'#fff0bb');
     }
     for(let x=-4;x<=4;x++)p.box(x,.345,-2.05,.035,.025,1.5,'#695d4e');
     for(const x of [-3.95,3.95]){
@@ -843,6 +870,21 @@ function ferry(level){
     p.box(hx,hy+.055,hz,.65,.095,.23,'#b69749');
     p.box(3.56,.35,quayZ,1.15,.035,1.30,'#c8ab74');
     if(m.next<mass.length)p.box(quayX(m.next),.355,quayZ,1.17,.035,1.31,'#efc45c');
+    if(roughWater){
+      for(const x of [-4.41,4.43]){
+        p.drum(x,.10,1.94,.52,.14,.52,'#bb7750');
+        p.cone(x,.23,1.94,.41,.24,.41,'#efd087');
+      }
+      if(m.run?.phase==='swell'){
+        const f=m.reducedMotion?.55:clip(m.run.time/swellTime,0,1),peak=Math.sin(Math.PI*f);
+        for(let band=0;band<3;band++)for(let j=0;j<12;j++){
+          const x=-4.17+j*.70,z=2.61-1.49*f+band*.14;
+          const y=.07+peak*(.22+.15*Math.sin(j*.44));
+          p.beam([x,y,z+.08*Math.sin(j*.62)],[x+.63,y,z+.08*Math.sin((j+1)*.62)],.043+peak*.027,
+            band===0?'#d3e8df':'#82bfca');
+        }
+      }
+    }
     const sinking=!m.reducedMotion&&m.run?.phase==='sinking',time=sinking?m.run.time:0;
     const split=ease(time,.12,.99)*(1-ease(time,2.06,2.31)),voyage=m.reducedMotion?0:ease(sailing,0,.85);
     // Each half rotates about its own center, carrying its deck fittings and crates.
@@ -871,10 +913,12 @@ function ferry(level){
     part(0,-.22,1.10,.09,.40,.035,'#f6cd70');
     for(const z of [-1.04,1.04])plank(-.14,.02,z,7.1,.075,.09,'#5c665f');
     for(let i=0;i<4;i++){
-      const x=positions[i],selected=i===m.cursor;
-      part(x,.035,0,1.26,.055,1.51,selected?'#f4c65b':'#9f9a82');
-      part(x,.075,0,1.09,.035,1.33,'#5b6a65');
-      for(let j=0;j<Math.abs(arms[i]);j++)part(x+(j-(Math.abs(arms[i])-1)/2)*.29,.09,.84,.17,.03,.16,'#453f36');
+      const x=positions[i],selected=i===m.cursor,h=shelf(i);
+      if(h)part(x,h/2,0,1.29,h,1.58,'#857761');
+      part(x,.035+h,0,1.26,.055,1.51,selected?'#f4c65b':roughWater&&!h?'#8da7a0':'#9f9a82');
+      part(x,.075+h,0,1.09,.035,1.33,roughWater&&!h?'#42736d':'#5b6a65');
+      for(let j=0;j<Math.abs(arms[i]);j++)
+        part(x+(j-(Math.abs(arms[i])-1)/2)*.29,.09+h,.84,.17,.03,.16,'#453f36');
     }
     const active=transfers[0];
     for(const [id,spot] of spots.entries()){
@@ -882,7 +926,7 @@ function ferry(level){
       const pos=active?.id===id?cargoPose():poseAt(id,spot);
       const h=crateHeight(id),s=Math.sin(pos.roll),c=Math.cos(pos.roll);
       const piece=(dx,dy,dz,w,height,d,col)=>{
-        if(attached)part(positions[spot.slot]+dx,.11+dy,dz,w,height,d,col,Math.sign(positions[spot.slot]));
+        if(attached)part(positions[spot.slot]+dx,.11+shelf(spot.slot)+dy,dz,w,height,d,col,Math.sign(positions[spot.slot]));
         else p.box(pos.x+dx*c-dy*s,pos.y+dx*s+dy*c,pos.z+dz,w,height,d,col,0,0,pos.roll);
       };
       piece(0,h/2,0,.99,h,1.12,color(id));
@@ -2598,7 +2642,7 @@ const questGames=[
 const questLevelNames={
   racecar:boilerKartCourses.map(course=>course.name),
   flight:['Park Throw','Windy Field','Gust Zone'],
-  ferry:['Harbor Practice','Freight Dock','Two Stops'],
+  ferry:['Harbor Practice','Rough Water','Two Deliveries'],
   lander:['Practice Pad','Moon Base','Rock Ledge'],
   construction:['One Floor','Two Floors','Push Both Ways','Delivery Site'],
   bridge:['Creek Cart','Quarry Crossing','Harbor Haul'],

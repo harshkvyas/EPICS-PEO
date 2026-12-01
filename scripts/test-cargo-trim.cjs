@@ -14,7 +14,7 @@ function place(model, bay) {
 
 function sail(model) {
   model.input('test');
-  for (let frame = 0; model.run && frame < 360; frame++) model.step(1 / 60);
+  for (let frame = 0; model.run && frame < 540; frame++) model.step(1 / 60);
   assert.equal(model.run, null);
 }
 
@@ -34,8 +34,8 @@ test('Sail shows the next crate and opens only when the full load is set down', 
   const model = game.create(1);
   [0, 1].forEach(bay => place(model, bay));
   assert.equal(model.launchState().ready, false);
-  assert.equal(model.launchState().label,'Place the 2-ton crate');
-  assert.deepEqual(Array.from(model.manifest(),item=>item.bay),['Back end','Back center','Front center','Front end']);
+  assert.equal(model.launchState().label,'Place the 1-ton crate');
+  assert.deepEqual(Array.from(model.manifest(),item=>item.bay),['Back high','Back low','Front low','Front high']);
   place(model, 2);
   assert.equal(model.launchState().ready, true);
   place(model, 0);
@@ -87,19 +87,43 @@ test('The crane carries cargo from the dock and seats a fast swap in the chosen 
   assert.ok(moved[0].x > -1.6 && moved[0].x < -1 && moved[0].z === 0);
 });
 
-test('A passing departure can fail after unloading, and the same cargo can be rearranged', () => {
+test('Heavy cargo on a high pad can pass the dock check but fail in a wave', () => {
+  const model = game.create(1);
+  [0, 3, 2].forEach(bay => place(model, bay));
+  const loaded=model.manifest();
+  model.input('test');
+  let rocked=false,peak=0;
+  for(let frame=0;model.run&&frame<360;frame++){
+    model.step(1/60);
+    if(model.run?.phase==='swell'){
+      rocked=true;
+      peak=Math.max(peak,Math.abs(model.angle));
+    }
+  }
+  assert.ok(rocked&&peak>.18);
+  assert.equal(model.won, false);
+  assert.match(model.notice, /heavy crate to a low spot/);
+  assert.deepEqual(model.manifest(),loaded);
+  place(model,0);place(model,1);
+  place(model,2);place(model,0);
+  sail(model);
+  assert.ok(model.won,model.notice);
+  assert.match(model.takeaway,/heavy crates low/);
+});
+
+test('A passing departure can fail after the gold crate comes off', () => {
   const model = game.create(2);
   model.reducedMotion = true;
   [0, 2, 1, 3].forEach(bay => place(model, bay));
   model.input('test');
   for (let frame = 0; model.run?.phase==='check' && frame<360; frame++) model.step(1/60);
-  assert.equal(model.unloaded,true);
+  assert.equal(model.delivered,1);
   assert.equal(model.score,1);
   assert.equal(model.run.heavy,1);
   assert.equal(model.angle,-Math.atan(3*.081));
   model.step(1/60);
   assert.equal(model.won, false);
-  assert.equal(model.notice,'The front dipped. Move a crate toward the back.');
+  assert.equal(model.notice,'Gold crate off. The front dipped. Move a crate toward the back.');
   assert.equal(model.manifest().filter(bay => bay.cargo !== 'Empty').length, 4);
 
   // Move the gold crate inboard and shift the heavier loads to opposite ends.
@@ -109,7 +133,29 @@ test('A passing departure can fail after unloading, and the same cargo can be re
   });
   sail(model);
   assert.ok(model.won, model.notice);
-  assert.equal(model.score, 2);
+  assert.equal(model.score, 3);
+  assert.equal(model.delivered, 2);
+  assert.equal(model.manifest().filter(bay => bay.cargo === 'Empty').length, 2);
+});
+
+test('The final check can fail after both unloads and restores both crates', () => {
+  const model=game.create(2);
+  [1,0,2,3].forEach(bay=>place(model,bay));
+  const manifest=model.manifest();
+  model.input('test');
+  let checked=0,sank=false;
+  for(let frame=0;model.run&&frame<540;frame++){
+    model.step(1/60);
+    checked=Math.max(checked,model.score);
+    sank||=model.run?.phase==='sinking';
+  }
+  assert.equal(checked,2);
+  assert.ok(sank);
+  assert.equal(model.won,false);
+  assert.equal(model.delivered,0);
+  assert.equal(model.run,null);
+  assert.match(model.notice,/Green crate off. The back dipped/);
+  assert.deepEqual(model.manifest(),manifest);
 });
 
 test('Only a submerged deck splits the hull, and the player keeps the cargo for another test', () => {
