@@ -70,6 +70,14 @@
 .eq-inputs button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:7px 11px;touch-action:none;user-select:none;-webkit-user-select:none}
 .eq-inputs button.is-held,.eq-inputs button:active{background:var(--gold);border-color:var(--ink)}
 .eq-inputs kbd{display:inline-flex;justify-content:center;align-items:center;border:1px solid var(--steam);border-radius:4px;min-width:24px;height:25px;padding:0 3px;font:700 .8rem var(--brand-body);color:var(--steel);background:var(--paper)}
+.eq-flight-settings{flex:0 0 100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.eq-flight-slider{display:grid;padding:8px 10px 3px;border:1px solid var(--steam);border-radius:6px;background:var(--paper)}
+.eq-flight-slider>span{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 7px}
+.eq-flight-slider [data-flight-value]{font-size:.88rem;color:var(--steel);font-variant-numeric:tabular-nums}
+.eq-flight-slider input{width:100%;min-width:0;min-height:34px;margin:0;accent-color:var(--aged);cursor:grab;touch-action:pan-y}
+.eq-flight-slider input:active{cursor:grabbing}
+.eq-flight-slider input:disabled{cursor:default}
+.eq-flight-slider input:focus-visible{outline:3px solid var(--ink);outline-offset:1px;border-radius:3px}
 .eq-tip{grid-column:1;grid-row:4;text-align:center}
 .eq-idea{grid-column:1/-1;border-top:1px solid var(--steam);padding:14px 0;color:var(--steel)}
 .eq-idea a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--aged);text-underline-offset:3px}

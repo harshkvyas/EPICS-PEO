@@ -66,7 +66,7 @@
     stop(Boolean(previous));lastGame=game.id;
     const model=game.create(level),held=new Set(),pointers=new Map(),keyboard=new Set(),taps=new Map();
     const roundControls=model.controls?{...game.controls,...model.controls}:game.controls;
-    const isKart=game.id==='racecar';
+    const isKart=game.id==='racecar',isFlight=game.id==='flight';
     const levelName=n=>(n+1)+' · '+questLevelNames[game.id][n]+(wins.has(n)?' ✓':'');
     if(bowHeavy){
       model.reducedMotion=true;
@@ -87,8 +87,14 @@
     let reply=retryTip,replyUntil=5,replyMood='think';
     let helpStep=0,practiceDone=false,cueWait=null,holdTime=0,practiceActivity=0;
     const labels={up:'↑',left:'←',down:'↓',right:'→',act:'Space',test:'E'};
-    const buttons=Object.entries(roundControls).filter(([k])=>game.id!=='ferry'||k!=='test').map(([k,name])=>`
+    const buttons=Object.entries(roundControls).filter(([key])=>
+      (game.id!=='ferry'||key!=='test')&&(!isFlight||!['up','down'].includes(key))).map(([k,name])=>`
       <button data-input="${k}"><kbd>${labels[k]}</kbd><b>${name}</b></button>`).join('');
+    const flightControls=isFlight?`<div class="eq-flight-settings">${Object.entries(flightSliders).map(([key,{label,min,max}])=>`
+      <label class="eq-flight-slider">
+        <span><b>${label}</b><span data-flight-value aria-hidden="true"></span></span>
+        <input type="range" aria-label="${label}" data-flight-setting="${key}" min="${min}" max="${max}">
+      </label>`).join('')}</div>`:'';
     const partSets=isKart?Object.entries(kartParts).map(([kind,parts],row)=>`
       <fieldset class="eq-pit-family"><legend>${kind==='engine'?'Engine':'Rear wing'}</legend>
         <div class="eq-pit-choices">${parts.map(({id,name},i)=>`
@@ -125,7 +131,7 @@
         <div class="eq-options"><button data-reset>Restart</button><button data-pace aria-pressed="${slow}">Slow play</button></div>
         ${isKart?`<details class="eq-pit" open><summary>Pit garage</summary>${partSets}</details>`:''}
       </aside></div>
-      <div class="eq-inputs" role="group" aria-label="Game controls">${buttons}</div>
+      <div class="eq-inputs" role="group" aria-label="Game controls">${flightControls}${buttons}</div>
       ${game.id==='ferry'?'<details class="eq-idea"><summary>Try a tricky load</summary><a href="#ferry/bow-heavy">Put both crates up front</a></details>':''}
     </section>`;
     const q=s=>root.querySelector(s),start=q('[data-start]'),note=q('.eq-note'),overlay=q('.eq-overlay'),inputs=[...root.querySelectorAll('[data-input]')];
@@ -173,6 +179,12 @@
     const bays=[...root.querySelectorAll('[data-bay]')];
     const mentor=q('.eq-mentor'),skip=q('[data-skip]'),practicePlay=q('[data-practice-play]'),spot=q('.eq-practice-spot');
     const lesson=q('.eq-lesson'),hint=q('[data-help-step]'),help=q('[data-help]'),desk=q('.eq-paper-desk');
+    const sliders=[...controls.querySelectorAll('[data-flight-setting]')];
+    for(const slider of sliders)slider.oninput=()=>{
+      const key=slider.dataset.flightSetting;
+      if((started&&!playing)||!model.setThrowSetting(key,slider.valueAsNumber))return;
+      advanceGuide(key);dirty=true;update(key);
+    };
     const foldDesk=desk?mountPaperFold(desk,{
       getLines:()=>model.foldLines(),
       getCount:()=>model.foldCount(),
@@ -201,6 +213,7 @@
       if(showReply)text(note,reply);
       const marked=cue?[...cue.keys,...(cue.tools||[])]:[];
       inputs.forEach(b=>b.classList.toggle('eq-cue-control',marked.includes(b.dataset.input)));
+      for(const slider of sliders)slider.parentElement.classList.toggle('eq-cue-control',marked.includes(slider.dataset.flightSetting));
       for(const b of bays)b.classList.toggle('eq-cue-control',marked.includes('act')&&b.lastChild.textContent==='Empty');
       desk?.classList.toggle('eq-fold-cue',marked.includes('act'));
       if(spot){
@@ -270,6 +283,16 @@
       displayGuide();
       foldDesk?.setLocked(!model.canFold()||(started&&!playing));
       if(desk)for(const b of inputs)b.disabled=!model.canFold()||(started&&!playing);
+      if(sliders.length){
+        const settings=model.throwSettings();
+        for(const slider of sliders){
+          const key=slider.dataset.flightSetting,value=settings[key],label=flightSliders[key].format(value);
+          if(slider.valueAsNumber!==value)slider.valueAsNumber=value;
+          if(slider.getAttribute('aria-valuetext')!==label)slider.setAttribute('aria-valuetext',label);
+          text(slider.parentElement.querySelector('[data-flight-value]'),label);
+          slider.disabled=!model.canFold()||(started&&!playing);
+        }
+      }
       if(model.score>lastScore&&!model.ended){
         window.arcadeSound?.('fold');
         if(!model.reducedMotion)score.animate([{transform:'scale(1.12)',background:'var(--gold)'},{transform:'scale(1)'}],{duration:350});
@@ -353,8 +376,14 @@
     function action(k){
       if(!playing||model.ended||!Object.hasOwn(roundControls,k))return;
       const cue=currentCue(),before=cue?.observe?.(model);
+      const changesSpeed=isFlight&&(k==='up'||k==='down');
+      const oldSpeed=changesSpeed?model.throwSettings().speed:0;
       model.input(k);if(k==='act')foldDesk?.refresh();
-      if(practice){practiceActivity=.58;advanceGuide(k,before);}
+      if(practice){
+        practiceActivity=.58;
+        if(changesSpeed&&oldSpeed!==model.throwSettings().speed)advanceGuide('speed');
+        else advanceGuide(k,before);
+      }
       dirty=true;update(k);
       if(model.ended&&!practice)advanceResult(0);
     }

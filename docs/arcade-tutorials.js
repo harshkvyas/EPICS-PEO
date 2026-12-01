@@ -6,6 +6,8 @@ const questTutorials = {
   ],
   flight: [
     {text:'Draw a fold on the paper, or tap Change fold.',keys:['act']},
+    {text:'Slide Throw speed to change how fast the plane starts.',keys:['speed']},
+    {text:'Slide Air drag to change how much the air slows it down.',keys:['drag']},
     {text:'Tap Throw. Watch what your fold does.',keys:['test'],wait:1.10}
   ],
   ferry: [
@@ -111,8 +113,9 @@ const questCoaches = {
     react(m,event,level){
       const short=/^(\d+(?:\.\d+)?) m!/.exec(m.notice);
       if(event==='feedback'&&short){
-        const [,speed]=m.read()[1].split(' at ');
-        const next=parseFloat(speed)<16?'Try a faster throw.':parseFloat(m.read()[1])>40?'Lower your throwing angle.':'Raise your throwing angle.';
+        const {speed,drag}=m.throwSettings();
+        const next=speed<flightSliders.speed.max?'Try a faster throw.':drag>flightSliders.drag.min?'Try less air drag.':
+          parseFloat(m.read()[1])>40?'Lower your throwing angle.':'Raise your throwing angle.';
         const target=[6,9,12][level];
         if(Number(short[1])>=target)return 'Just shy of the flag! '+next;
         return 'You flew '+short[1]+' meters. '+next;

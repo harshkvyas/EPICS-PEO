@@ -577,6 +577,10 @@ function pitLane(level){
   };
   return m;
 }
+const flightSliders={
+  speed:{label:'Throw speed',min:5,max:16,format:value=>value+' m/s'},
+  drag:{label:'Air drag',min:1,max:5,format:value=>['Very low','Low','Medium','High','Very high'][value-1]}
+};
 function paperFlight(level){
   const target=[6,9,12][level],m=round(1,'goal');
   const runway=[
@@ -672,7 +676,7 @@ function paperFlight(level){
   const presetWings=presets.map(line=>buildWing(angles([line])));
   const [dartArea,wideArea]=presetWings.map(wing=>wing.projected);
   let preset=0,custom=[],shown=angles([presets[0]]),visualWing=presetWings[0],designWing=visualWing,airDrag=.025;
-  let speed=8,angle=25,x=0,y=1,vx=0,vy=0,flying=false,best=0,pitch=angle*Math.PI/180,retrieval=null;
+  let speed=8,dragLevel=3,angle=25,x=0,y=1,vx=0,vy=0,flying=false,best=0,pitch=angle*Math.PI/180,retrieval=null;
   const returnTime=.48;
   m.objective='Fly your paper plane past the '+target+' m flag.';
   m.notice='Draw your folds, then throw.';
@@ -686,6 +690,21 @@ function paperFlight(level){
     if(x>0&&!m.reducedMotion)retrieval={x,y,pitch,time:0};
     x=0;y=1;
   }
+  m.throwSettings=()=>({speed,drag:dragLevel});
+  m.setThrowSetting=(key,value)=>{
+    if(!m.canFold()||!Number.isFinite(value))return false;
+    const {min,max}=flightSliders[key];
+    value=clip(Math.round(value),min,max);
+    if(key==='speed'){
+      if(value===speed)return false;
+      speed=value;
+    }else{
+      if(value===dragLevel)return false;
+      dragLevel=value;
+    }
+    resetThrow();
+    return true;
+  };
   function applyDesign(){
     const target=angles(lines());
     designWing=custom.length?buildWing(target):presetWings[preset];
@@ -726,7 +745,7 @@ function paperFlight(level){
     if(!m.canFold())return;
     if(k==='act'){preset=custom.length?0:1-preset;custom=[];applyDesign();return;}
     if(k==='left'||k==='right')angle=clip(angle+(k==='right'?5:-5),10,75);
-    if(k==='up'||k==='down')speed=clip(speed+(k==='up'?1:-1),5,16);
+    if(k==='up'||k==='down'){m.setThrowSetting('speed',speed+(k==='up'?1:-1));return;}
     resetThrow();
     m.notice=m.foldName()+' · '+angle+'° · '+speed+' m/s';
     if(k==='test'){
@@ -765,7 +784,7 @@ function paperFlight(level){
     settlePlane(dt);
     if(!flying)return;
     const relativeX=vx+windAt(x);
-    const drag=airDrag*Math.hypot(relativeX,vy);
+    const drag=airDrag*(.25+dragLevel*.25)*Math.hypot(relativeX,vy);
     const nextY=y+vy*dt;
     if(nextY<=0){
       x+=vx*dt*y/(y-nextY);y=0;flying=false;best=Math.max(best,x);
@@ -774,7 +793,7 @@ function paperFlight(level){
         m.settleFor=.38;
         m.takeaway='Your plane flew '+distance+' at '+angle+'° and '+speed+' m/s. Folding more wing area upward reduces drag in this model.';
         m.point('Past the flag!');
-      }else m.notice=distance+'! Try a new angle or a faster throw.';
+      }else m.notice=distance+'! Try a faster throw or less drag.';
     }else{x+=vx*dt;y=nextY;vx-=drag*relativeX*dt;vy-=(9.81+drag*vy)*dt;}
   };
   m.read=()=>[m.foldName(),angle+'° at '+speed+' m/s','Best throw',best?Number(best.toFixed(1))+' meters':'No throws yet'];
