@@ -11,6 +11,7 @@
   const levelsFor=game=>Array.from({length:game.levelCount??3},(_,i)=>i);
   const levelPoints=level=>(level+1)*100;
   const motionPreference=matchMedia('(prefers-reduced-motion: reduce)');
+  const kartSetup={engine:'stock',wing:'low'};
   let filter=-1,session=null,lastGame=null,slow=motionPreference.matches;
   function completed(game){
     const id=game.id,levels=levelsFor(game);
@@ -35,7 +36,7 @@
   }
   function stop(keepWorld=false){session?.stop(keepWorld);session=null;}
   const text=(el,value)=>{if(el.textContent!==String(value))el.textContent=value;};
-  const artVersion={flight:'paper-fold',racecar:'folds-and-kart'};
+  const artVersion={flight:'paper-fold',racecar:'pit-garage'};
   const image=id=>'assets/arcade/'+id+'.webp?v='+(artVersion[id]??'design-tests');
   function home(focus=false){
     stop();const progress=readProgress();
@@ -64,6 +65,8 @@
     const previousTop=previous?.canvas.getBoundingClientRect().top;
     stop(Boolean(previous));lastGame=game.id;
     const model=game.create(level),held=new Set(),pointers=new Map(),keyboard=new Set(),taps=new Map();
+    const isKart=game.id==='racecar';
+    const levelName=n=>(isKart?(n+1)+' · '+boilerKartCourses[n].name:'Level '+(n+1)+' of '+levels.length)+(wins.has(n)?' ✓':'');
     if(bowHeavy){
       model.reducedMotion=true;
       for(const bay of [2,3]){model.cursor=bay;model.input('act');}
@@ -87,12 +90,13 @@
     const objective=coach.goal(level,model);
     root.innerHTML=`<section class="eq-play">
       <header class="eq-play-head"><div><a href="#" class="eq-back">← All games</a><h1 tabindex="-1">${game.title}</h1><p class="eq-objective">${objective}</p><small data-level-points>${levelReward()}</small></div>
-        <div class="eq-class"><label><span class="sr-only">Choose a level</span><select data-level>${levels.map(n=>`<option value="${n}" ${n===level?'selected':''}>Level ${n+1} of ${levels.length}${wins.has(n)?' ✓':''}</option>`).join('')}</select></label></div>
+        <div class="eq-class"><label><span class="sr-only">Choose a level</span><select data-level>${levels.map(n=>`<option value="${n}" ${n===level?'selected':''}>${levelName(n)}</option>`).join('')}</select></label></div>
       </header>
       <div class="eq-room"><div class="eq-screen">
         <div class="eq-visuals">${game.id==='flight'?'<div class="eq-paper-desk"></div>':''}<div class="eq-viewport">
         <div class="eq-hud"><strong data-score></strong><span data-state>Ready</span></div>
         <canvas aria-label="${game.title} playing field" tabindex="0"></canvas>
+        ${isKart?'<div class="eq-kart-dash"><span data-kart-speed></span><strong data-kart-cue hidden></strong></div>':''}
         </div></div>
         <div class="eq-mentor" id="game-lesson" hidden>
           <span class="eq-pete" aria-hidden="true"></span>
@@ -103,6 +107,11 @@
         ${game.id==='ferry'?'<div class="eq-dock"><div class="eq-manifest" role="group" aria-label="Cargo bays">'+Array.from({length:4},(_,i)=>'<button data-bay="'+i+'"><small></small><b></b></button>').join('')+'</div><div class="eq-launchbar"><span data-launch-hint></span><button class="eq-primary" data-input="test">Sail</button></div></div>':''}
       </div><aside class="eq-console">
         <div class="eq-readings"></div>
+        ${isKart?`<fieldset class="eq-pit"><legend>Pit garage</legend>
+          <label>Engine<select data-kart-engine><option value="stock">Stock</option><option value="sprint">Sprint</option></select></label>
+          <label>Rear wing<select data-kart-wing><option value="low">Low</option><option value="high">High grip</option></select></label>
+          <p data-pit-note></p>
+        </fieldset>`:''}
         <button class="eq-primary" data-start>Play</button>
         <button class="eq-help" aria-controls="game-lesson" data-help>Show play tips</button>
         <div class="eq-options"><button data-reset>Restart</button><button data-pace aria-pressed="${slow}">Slow play</button></div>
@@ -116,6 +125,33 @@
     const world=previous||new QuestWorld(q('canvas'),view),canvas=world.canvas;
     const sail=q('.eq-launchbar button'),dock=q('.eq-dock'),launchHint=q('[data-launch-hint]'),controls=q('.eq-inputs');
     const readings=q('.eq-readings'),score=q('[data-score]'),state=q('[data-state]');
+    const pit=q('.eq-pit'),engine=q('[data-kart-engine]'),wing=q('[data-kart-wing]');
+    const kartSpeed=q('[data-kart-speed]'),kartCue=q('[data-kart-cue]');
+    function refreshPit(){
+      if(!pit)return;
+      engine.options[1].disabled=!wins.has(0);
+      wing.options[1].disabled=!wins.has(1);
+      const engineChoice=wins.has(0)?kartSetup.engine:'stock',wingChoice=wins.has(1)?kartSetup.wing:'low';
+      if(!started){
+        model.fitParts(engineChoice,wingChoice);
+        engine.value=engineChoice;
+        wing.value=wingChoice;
+        dirty=true;
+      }
+      const tip=model.engine==='sprint'&&model.wing==='high'?'Faster engine. More grip on bends.':
+        model.engine==='sprint'?'Sprint speeds up faster. Brake earlier.':
+        model.wing==='high'?'High grip helps on bends, but lowers top speed.':
+        !wins.has(0)?'Win Campus Loop for the Sprint engine.':
+        !wins.has(1)?'Win Rain Run for the High Grip wing.':'Try Sprint for speed or High Grip for tight bends.';
+      text(q('[data-pit-note]'),tip);
+    }
+    if(pit){
+      pit.onchange=()=>{
+        kartSetup.engine=engine.value;kartSetup.wing=wing.value;
+        refreshPit();update();
+      };
+      refreshPit();
+    }
     readings.innerHTML='<div><small></small><b></b></div><div><small></small><b></b></div>';
     const values=[...readings.querySelectorAll('small,b')];
     const bays=[...root.querySelectorAll('[data-bay]')];
@@ -169,6 +205,11 @@
     const clean=()=>{steer=null;steeringKeys.clear();held.clear();keyboard.clear();pointers.clear();taps.clear();inputs.forEach(b=>b.classList.remove('is-held'));};
     function update(input,oldStep=helpStep){
       const read=model.read();read.forEach((v,i)=>text(values[i],v));
+      if(kartSpeed){
+        text(kartSpeed,Math.round(model.speed)+' m/s');
+        const cue=model.roadCue();
+        text(kartCue,cue);kartCue.hidden=!cue;
+      }
       if(bays.length)model.manifest().forEach(({bay,cargo,lifted},i)=>{
         const b=bays[i];text(b.firstChild,bay);text(b.lastChild,lifted?'Lifted':cargo);
         b.classList.toggle('is-selected',model.cursor===i);
@@ -207,6 +248,7 @@
     function toggle(on,focusBoard=true){
       if(done)return;
       playing=on;started=true;clean();last=0;
+      if(pit)pit.disabled=true;
       text(start,on?'Pause':'Resume');inputs.forEach(b=>b.disabled=!on||model.ended);update();
       if(on){if(focusBoard)canvas.focus({preventScroll:true});window.arcadeSound?.('launch');}
     }
@@ -215,8 +257,9 @@
       text(q('[data-level-points]'),levelReward());
       for(const option of q('[data-level]').options){
         const n=Number(option.value);
-        text(option,'Level '+(n+1)+' of '+levels.length+(wins.has(n)?' ✓':''));
+        text(option,levelName(n));
       }
+      refreshPit();
       const total=q('[data-arcade-points]');
       if(total)text(total,arcadePoints(readProgress()));
       const award=q('[data-award]');
@@ -250,6 +293,7 @@
         <h1 tabindex="-1">${model.won?(wins.size===levels.length?game.title+' complete!':'Level '+(level+1)+' complete!'):'Try that round again'}</h1>
         ${model.won&&model.stars?'<div class="eq-stars" aria-label="'+model.stars+' out of 3 stars">'+ '★'.repeat(model.stars)+'☆'.repeat(3-model.stars)+'</div>':''}
         <div class="eq-round-points">${model.won?'<strong data-award></strong>':''}<small data-arcade-points></small></div>
+        ${isKart&&earnedThisRound&&level<2?'<p class="eq-part-award">'+(level===0?'Sprint engine':'High Grip wing')+' unlocked.</p>':''}
         <section class="eq-takeaway eq-mentor" data-mood="${model.won?'glad':'think'}">
           <span class="eq-pete" aria-hidden="true"></span><div class="eq-speech"><h2 class="eq-speaker">Pete</h2><p></p></div>
         </section>

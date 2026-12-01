@@ -71,15 +71,15 @@ const questTutorials = {
 // Pete responds to the move or test the player just made.
 const questCoaches = {
   racecar:{
-    goal:(level,m)=>[
-      'Drive through eight gates. Brake before tight turns.',
-      'Clear ten gates in 25 seconds. Wet turns are slippery.',
-      'Clear twelve gates in 30 seconds. Speed up between turns.'
-    ][level],
+    goal:(level,m)=>m.objective,
     react(m,event){
       if(event==='point'){
         if(m.won)return '';
         const gate=m.read()[2],lane=gate.split(' ')[0];
+        const hazard=m.nextHazard();
+        if(hazard?.type==='sweeper')return 'Watch the moving barrier. Go around it.';
+        if(hazard?.type==='tires')return 'Go around the tire stack, then line up for the gate.';
+        if(hazard?.type==='puddle')return 'Go around the puddle or brake before you reach it.';
         if(gate.endsWith('wet'))return 'Gate cleared! The next bend is wet. Brake early.';
         return 'Gate cleared! Aim for the '+lane.toLowerCase()+' lane next.';
       }
@@ -87,13 +87,17 @@ const questCoaches = {
       if(event!=='feedback')return '';
       if(m.notice.startsWith('Back on'))return 'Back on the road. Line up for the next gate.';
       if(m.notice.startsWith('Missed'))return m.skid?.cone!==undefined?'Cone hit! Change lanes before the cones.':'You missed the gap. Aim for the green strip.';
+      if(m.notice.startsWith('Hit a tire'))return 'Tire stack hit! Pick a clear lane before the stack.';
+      if(m.notice.startsWith('Hit the sweeping'))return 'Barrier hit! Go around it when it moves past.';
+      if(m.notice.startsWith('Slid through a puddle'))return 'That puddle was slippery. Brake or go around it.';
       if(m.notice.startsWith('Slid'))return 'You slid off the wet road. Brake earlier next time.';
       if(m.notice.startsWith('Ran wide'))return 'You slid off the road. Brake before the next tight bend.';
       return '';
     },
-    win:(m,level)=>level?'Wet bends give your tires less grip. Slowing down helps.':'Tires need more grip on tight turns. Slowing down helps.',
+    win:m=>m.takeaway,
     lose:m=>m.notice.startsWith('Time ran out')?'Time ran out. Release Brake on the straights.':
       m.notice.startsWith('Missed')?'Out of lives. Steer toward the green gap earlier.':
+      m.notice.startsWith('Hit')?'Out of lives. Switch lanes before the obstacle.':
       'Out of lives. Brake before the tight turns.'
   },
   flight:{

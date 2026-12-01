@@ -63,3 +63,46 @@ test('crashes spend one life, slide off the road, and reset until lives run out'
     assert.equal(kart.speed, 6);
   }
 });
+
+test('Sprint accelerates faster and the high wing trades speed for corner grip', () => {
+  const stock = boilerKart.create(2), sprint = boilerKart.create(2), wing = boilerKart.create(2);
+  sprint.fitParts('sprint', 'low');
+  wing.fitParts('stock', 'high');
+  for (let i = 0; i < 60; i++) {
+    for (const kart of [stock, sprint, wing]) kart.step(1 / 60, new Set());
+  }
+  assert.ok(sprint.speed > stock.speed);
+  assert.ok(wing.speed < stock.speed);
+  stock.passed = 2;
+  wing.passed = 2;
+  assert.ok(parseFloat(wing.read()[3]) > parseFloat(stock.read()[3]));
+  wing.fitParts('sprint', 'low');
+  assert.equal(wing.wing, 'high');
+});
+
+test('later courses add moving hazards and puddles reward braking', () => {
+  const campus = boilerKart.create(0);
+  campus.passed = 1;
+  assert.equal(campus.nextHazard(), null);
+  function overPuddle(speed) {
+    const kart = boilerKart.create(1);
+    Object.assign(kart, {passed:1, dist:1.799, speed});
+    assert.equal(kart.nextHazard().type, 'puddle');
+    kart.step(1 / 60, new Set());
+    return kart.lives;
+  }
+  assert.equal(overPuddle(10), 2);
+  assert.equal(overPuddle(6), 3);
+  const foundry = boilerKart.create(2);
+  foundry.passed = 2;
+  assert.equal(foundry.nextHazard().type, 'sweeper');
+  const firstLane = foundry.nextHazard().lane;
+  foundry.elapsed += .5;
+  assert.notEqual(foundry.nextHazard().lane, firstLane);
+  const barrier = foundry.nextHazard();
+  Object.assign(foundry, {dist:1.799, x:barrier.lane*1.8, lane:Math.round(barrier.lane)});
+  foundry.step(1 / 60, new Set());
+  assert.equal(foundry.lives, 2);
+  assert.equal(foundry.passed, 2);
+  assert.match(foundry.notice, /Hit the sweeping barrier/);
+});
