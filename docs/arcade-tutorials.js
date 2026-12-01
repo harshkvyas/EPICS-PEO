@@ -1,7 +1,7 @@
 // Each cue uses the controls of the round the child is already playing.
 const questTutorials = {
   racecar: [
-    {text:'Hold Brake before a tight turn.',keys:['act']},
+    {text:'See the big arrows? Hold Brake before the turn.',keys:['act']},
     {text:'Steer through the gap between cones.',keys:['left','right'],ready:m=>m.score>0}
   ],
   flight: [

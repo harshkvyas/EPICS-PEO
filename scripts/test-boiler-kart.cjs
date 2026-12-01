@@ -23,6 +23,20 @@ test('the kart rotates on a tight bend and taps select lanes along that road', (
   assert.equal(kart.selectLane(x - dx * 1.43, z - dz * 1.43), -1);
 });
 
+test('turn cues distinguish a sweep, tight right, and sharp left before entry', () => {
+  const kart=boilerKart.create(2);
+  Object.assign(kart,{speed:10,passed:0,dist:.10});
+  assert.equal(kart.roadCue(),'');
+  Object.assign(kart,{speed:11,passed:1,dist:.10});
+  assert.equal(kart.roadCue(),'Tight right · Brake');
+  Object.assign(kart,{speed:7,dist:2.70});
+  assert.equal(kart.roadCue(),'Sharp left · Brake');
+  Object.assign(kart,{speed:5,passed:2,dist:.10});
+  assert.equal(kart.roadCue(),'Sharp left');
+  kart.dist=1.15;
+  assert.equal(kart.roadCue(),'Sweeping barrier ahead');
+});
+
 test('the same wet corner passes at low speed and skids wide at full speed', () => {
   function crossAt(speed, keys) {
     const kart = boilerKart.create(2);

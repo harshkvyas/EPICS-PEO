@@ -41,7 +41,7 @@ function pitLane(level){
   const gripLimit=bend=>bend.limit*(m.wing==='high'?1.18:1);
   m.progressLabel=()=>m.score+' / '+m.goal+' gates · '+m.lives+(m.lives===1?' life':' lives');
   m.objective=['Clear eight gates and cross the finish line.','Beat the rain, ten gates, and the '+deadline+'-second clock.','Clear twelve gates and reach the finish in '+deadline+' seconds.'][level];
-  const gateSpacing=16,bendStart=4.5,worldScale=.38,laneWidth=1.43,roadHalf=2.22;
+  const gateSpacing=16,worldScale=.38,laneWidth=1.43,roadHalf=2.22;
   const runout=5,finishLine=lanes.length*gateSpacing+runout,celebrateFor=1.70;
   const stands=[[8,1],[Math.round(lanes.length*.42)*gateSpacing-3,-1],[finishLine-5,-1],[finishLine+1,1]];
   const hazardAt=7.2,hazardNames={puddle:'Puddle',tires:'Tire stack',sweeper:'Sweeping barrier'};
@@ -54,12 +54,16 @@ function pitLane(level){
   let end={x:0,z:0,heading:0},direction=-1;
   const track=radii.map((radius,index)=>{
     const wet=course.wet.includes(index),curve=radius<30?direction/radius:0,hazard=course.hazards[index];
+    const severity=radius<=8?3:radius<=12?2:curve?1:0;
+    // A gentle sweep uses less of its sector. A sharp turn starts early and
+    // wraps past a right angle, using the same radius as the grip calculation.
+    const entry=[4.5,7.3,3.3,2][severity];
     if(curve)direction=-direction;
     const start=end;
-    const bend=advance(start,bendStart);
-    end=advance(bend,gateSpacing-bendStart,curve);
+    const bend=advance(start,entry);
+    end=advance(bend,gateSpacing-entry,curve);
     const friction=wet?(level===2?.43:.48):.82;
-    return {start,bend,curve,wet,hazard,limit:curve?Math.sqrt(friction*9.81*radius):Infinity};
+    return {start,bend,curve,entry,severity,wet,hazard,limit:curve?Math.sqrt(friction*9.81*radius):Infinity};
   });
   const turn=i=>track[Math.min(i,track.length-1)];
   const hazardLane=([type,lane],time,index)=>type==='sweeper'?Math.sin(time*2.75+index*1.32)*.98:lane;
@@ -72,7 +76,15 @@ function pitLane(level){
   m.roadCue=()=>{
     if(m.skid||m.ended)return '';
     if(m.score===m.goal)return 'Finish line ahead';
-    const hazard=m.nextHazard(),limit=gripLimit(turn(m.passed));
+    const hazard=m.nextHazard();
+    if(hazard&&hazard.meters<3.5)return hazardNames[hazard.type]+' ahead';
+    const current=turn(m.passed),next=track[m.passed+1];
+    const bend=next?.severity>=2&&m.dist*4>=10&&(current.severity<2||m.speed<=gripLimit(current))?next:current;
+    const limit=gripLimit(bend);
+    if(bend.severity>=2){
+      const name=bend.severity===3?'Sharp':'Tight';
+      return name+(bend.curve<0?' left':' right')+(m.speed>limit+.10?' · Brake':'');
+    }
     if(hazard)return hazardNames[hazard.type]+' ahead';
     return limit<maxSpeed()&&m.speed>limit?'Brake for the bend':'';
   };
@@ -82,7 +94,7 @@ function pitLane(level){
     const i=Math.floor(distance/gateSpacing);
     if(i>=track.length)return advance(end,distance-track.length*gateSpacing);
     const section=track[i],along=distance-i*gateSpacing;
-    return along<=bendStart?advance(section.start,along):advance(section.bend,along-bendStart,section.curve);
+    return along<=section.entry?advance(section.start,along):advance(section.bend,along-section.entry,section.curve);
   }
   function trackView(at){
     const origin=coursePose(at);
@@ -180,8 +192,8 @@ function pitLane(level){
         return;
       }
     }
-    // Speed builds a slide inside the turn, before the exit gate.
-    const tooFast=bend.curve&&along>=bendStart+2&&m.speed>limit+.20;
+    // Keep the braking window long enough to react to the approach signs.
+    const tooFast=bend.curve&&along>=Math.max(bend.entry,6.5)&&m.speed>limit+.20;
     cornerRisk=clip(cornerRisk+dt*(tooFast?1:-2),0,.29);
     m.phaseLabel=cornerRisk>.10?'Slow down!':'';
     if(cornerRisk>=.29&&along<gateSpacing){
@@ -227,12 +239,16 @@ function pitLane(level){
     let from=road(first);
     for(let s=first;s<last;s++){
       const to=road(s+1),i=Math.floor(s/gateSpacing),along=s-i*gateSpacing;
-      const wet=track[i]?.wet&&along>=bendStart;
+      const bend=track[i],turning=bend&&along>=bend.entry;
+      const wet=turning&&bend.wet;
+      const severity=turning?bend.severity:0;
       strip(from,to,-roadHalf-.38,roadHalf+.38,.019,course.shoulder);
       strip(from,to,-roadHalf,roadHalf,.035,wet?'#496b7a':course.road);
-      const curb=Math.floor(s/2)%2?'#f2e6cc':course.curb;
-      strip(from,to,-roadHalf-.13,-roadHalf+.045,.061,curb);
-      strip(from,to,roadHalf-.045,roadHalf+.13,.061,curb);
+      const paint=severity===3?'#b94f3c':severity===2?'#d5aa51':course.curb;
+      const curb=Math.floor(s/(severity===3?1:2))%2?'#f2e6cc':paint;
+      const curbWidth=severity>=2?.25:.13;
+      strip(from,to,-roadHalf-curbWidth,-roadHalf+.045,.061,curb);
+      strip(from,to,roadHalf-.045,roadHalf+curbWidth,.061,curb);
       if(((s%4)+4)%4<2){
         for(const side of [-1,1]){
           const line=side*laneWidth/2;
@@ -243,7 +259,7 @@ function pitLane(level){
         const side=Math.floor(s/9)%2?-1:1;
         const [x,,z]=offset(from,side*4.5,0);
         const byStand=stands.some(([position,standSide])=>side===standSide&&Math.abs(s-position)<8);
-        if(!byStand&&Math.abs(x)<7.2&&Math.abs(z)<7.2){
+        if(!byStand&&bend?.severity!==3&&Math.abs(x)<7.2&&Math.abs(z)<7.2){
           if(level===2){
             p.box(x,.67,z,1.47,1.30,1.22,course.building,0,-from.angle);
             p.box(x,1.35,z,1.6,.15,1.34,'#576364',0,-from.angle);
@@ -272,20 +288,33 @@ function pitLane(level){
     }
     for(let i=Math.max(0,Math.floor(first/gateSpacing)-1);i<Math.min(track.length,Math.ceil(last/gateSpacing));i++){
       const gateAt=(i+1)*gateSpacing,bend=track[i],gate=road(gateAt);
-      const signAt=i*gateSpacing+bendStart-1.4;
-      if(gripLimit(bend)<maxSpeed()&&signAt>first&&signAt<last){
-        const sign=road(signAt),side=-Math.sign(bend.curve)||-1;
-        const edge=side*4.02;
-        const [x,,z]=offset(sign,edge,0);
-        const tip=offset(sign,edge-side*.16,.91);
-        const upper=offset(sign,edge+side*.10,1.045);
-        const lower=offset(sign,edge+side*.10,.775);
-        p.box(x,.45,z,.07,.9,.07,'#596464');
-        p.box(x,.91,z,.61,.43,.08,bend.wet?'#86b2c5':'#e3bc67',0,-sign.angle);
-        for(const point of [tip,upper,lower]){
-          point[0]-=.052*Math.sin(sign.angle);point[2]+=.052*Math.cos(sign.angle);
+      const turnAt=i*gateSpacing+bend.entry;
+      if(bend.severity>=2){
+        const sharp=bend.severity===3,inside=Math.sign(bend.curve),outside=-inside;
+        const paint=sharp?'#a84232':'#e2b656',arrow=sharp?'#fff2d1':'#3c3224';
+        for(const setback of [-2.8,1.7,5.5,...(sharp?[9.3]:[])]){
+          const distance=turnAt+setback;
+          if(distance<first||distance>last)continue;
+          const pose=road(distance),edge=outside*3.16,y=sharp?1.22:1.07;
+          p.box(...offset(pose,edge,y/2),.10,y,.10,'#505b5c',0,-pose.angle);
+          p.box(...offset(pose,edge,y),sharp?1.17:1.0,.60,.12,paint,0,-pose.angle);
+          const arrowPoint=(dx,dy)=>{
+            const point=offset(pose,edge+inside*dx,y+dy);
+            point[0]-=.075*Math.sin(pose.angle);point[2]+=.075*Math.cos(pose.angle);
+            return point;
+          };
+          for(const x of (sharp?[-.30,0,.30]:[-.19,.17])){
+            const tip=arrowPoint(x+.115,0);
+            p.beam(arrowPoint(x-.105,.15),tip,.074,arrow);
+            p.beam(tip,arrowPoint(x-.105,-.15),.074,arrow);
+          }
         }
-        p.beam(upper,tip,.064,'#373331');p.beam(tip,lower,.064,'#373331');
+        for(let n=0;n<(sharp?4:3);n++){
+          const distance=turnAt-1.05-n*.81;
+          if(distance<first||distance>last)continue;
+          const pose=road(distance);
+          for(const side of [-1,1])p.box(...offset(pose,side*1.92,.08),.53,.022,.154,paint,0,-pose.angle);
+        }
       }
       const obstacleAt=i*gateSpacing+hazardAt;
       if(bend.hazard&&obstacleAt>first&&obstacleAt<last){
