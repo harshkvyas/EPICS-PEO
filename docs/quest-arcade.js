@@ -35,7 +35,8 @@
   }
   function stop(keepWorld=false){session?.stop(keepWorld);session=null;}
   const text=(el,value)=>{if(el.textContent!==String(value))el.textContent=value;};
-  const image=id=>'assets/arcade/'+id+'.webp?v='+(id==='flight'?'paper-fold':'design-tests');
+  const artVersion={flight:'paper-fold',racecar:'kart-corners'};
+  const image=id=>'assets/arcade/'+id+'.webp?v='+(artVersion[id]??'design-tests');
   function home(focus=false){
     stop();const progress=readProgress();
     const finished=questGames.filter(g=>progress.get(g.id).size===levelsFor(g).length).length;
@@ -454,7 +455,7 @@
         return;
       }
       if(id!=='racecar'&&id!=='factory')return;
-      const lane=id==='racecar'?clip(Math.round(x/1.8),-1,1):clip(1+Math.round(x/2.4),0,2);
+      const lane=id==='racecar'?model.selectLane(x,z):clip(1+Math.round(x/2.4),0,2);
       const move=lane-model.lane;
       for(let n=0;n<Math.abs(move);n++)action(move>0?'right':'left');
     };

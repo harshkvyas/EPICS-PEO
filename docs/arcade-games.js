@@ -23,23 +23,68 @@ function pitLane(level){
   ][level];
   // At the grip limit, centripetal acceleration v²/r equals the tire friction limit μg.
   const radii=[
-    [30,30,12,30,12,30,12,30],
-    [30,12,20,12,20,30,12,30,20,12],
+    [20,30,12,30,12,30,12,30],
+    [20,12,20,12,20,30,12,30,20,12],
     [20,12,8,20,12,8,20,12,8,30,12,8]
   ][level];
   const m=round(lanes.length,'gates');
   const deadline=[Infinity,25,30][level];
   Object.assign(m,{lane:0,x:0,dist:0,passed:0,bumps:0,speed:8,elapsed:0,minLimit:Infinity});
   m.objective=['Steer through eight gates. Brake for bends marked with a speed limit.','Finish ten gates in 25 s. Wet bends have less grip.','Clear twelve gates in 30 s. Release the brake between tight bends.'][level];
+  const gateSpacing=16,bendStart=4.5,worldScale=.38,laneWidth=1.43,roadHalf=2.22;
   const lane=i=>lanes[i%lanes.length];
-  function turn(i){
-    const wet=level>0&&(i%lanes.length)%4===2, radius=radii[i%radii.length];
-    const limit=Math.sqrt((wet?.48:.82)*9.81*radius);
-    return {wet,limit};
+  function advance({x,z,heading},length,curve=0){
+    if(!curve)return {x:x+Math.sin(heading)*length,z:z-Math.cos(heading)*length,heading};
+    const next=heading+length*curve;
+    return {x:x+(Math.cos(heading)-Math.cos(next))/curve,z:z+(Math.sin(heading)-Math.sin(next))/curve,heading:next};
   }
+  let end={x:0,z:0,heading:0},direction=-1;
+  // Two extra gates let the player make up misses before a third strike ends the run.
+  const track=Array.from({length:radii.length+2},(_,i)=>{
+    const index=i%radii.length,radius=radii[index];
+    const wet=level>0&&index%4===2,curve=radius<30?direction/radius:0;
+    if(curve)direction=-direction;
+    const start=end;
+    const bend=advance(start,bendStart);
+    end=advance(bend,gateSpacing-bendStart,curve);
+    return {start,bend,curve,wet,limit:Math.sqrt((wet?.48:.82)*9.81*radius)};
+  });
+  const turn=i=>track[i%track.length];
+  const progress=()=>m.passed*gateSpacing+4*m.dist;
+  function coursePose(distance){
+    if(distance<0)return advance(track[0].start,distance);
+    const i=Math.floor(distance/gateSpacing);
+    if(i>=track.length)return advance(end,distance-track.length*gateSpacing);
+    const section=track[i],along=distance-i*gateSpacing;
+    return along<=bendStart?advance(section.start,along):advance(section.bend,along-bendStart,section.curve);
+  }
+  function trackView(at){
+    const origin=coursePose(at),heading=coursePose(at+4).heading;
+    const c=Math.cos(heading),s=Math.sin(heading);
+    return distance=>{
+      const pose=coursePose(distance),dx=(pose.x-origin.x)*worldScale,dz=(pose.z-origin.z)*worldScale;
+      const angle=pose.heading-heading;
+      return {x:dx*c+dz*s,z:2.65+dz*c-dx*s,angle};
+    };
+  }
+  function offset({x,z,angle},side,y){
+    return [x+Math.cos(angle)*side,y,z+Math.sin(angle)*side];
+  }
+  let seenDistance=0;
+  m.selectLane=(x,z)=>{
+    const road=trackView(seenDistance);
+    let closest=Infinity,selected=m.lane;
+    for(let s=seenDistance-9;s<=seenDistance+22;s+=.75){
+      const pose=road(s),dx=x-pose.x,dz=z-pose.z,length=dx*dx+dz*dz;
+      if(length>=closest)continue;
+      closest=length;
+      selected=clip(Math.round((dx*Math.cos(pose.angle)+dz*Math.sin(pose.angle))/laneWidth),-1,1);
+    }
+    return selected;
+  };
   m.input=k=>{if(k==='left'||k==='right')m.lane=clip(m.lane+(k==='left'?-1:1),-1,1);};
   const skidDuration=.84;
-  let brake=false,wheelAngle=0,flagTime=.64,stripeOffset=0,tipped=null;
+  let brake=false,wheelAngle=0,flagTime=.64,tipped=null;
   m.settle=dt=>{
     if(m.skid)m.skid.time=Math.min(skidDuration,m.skid.time+dt);
     flagTime=Math.min(.64,flagTime+dt);
@@ -54,10 +99,10 @@ function pitLane(level){
     if(m.elapsed>deadline){m.end(false,'Time ran out. Release the brake on straights to build speed.');return;}
     m.x+=(m.lane*1.8-m.x)*(1-Math.exp(-8*dt));
     const travel=dt*m.speed/4;
-    m.dist+=travel;stripeOffset=(stripeOffset+travel)%1.4;
+    m.dist+=travel;
     if(m.dist<4)return;
     m.dist-=4;
-    const openLane=lane(m.passed),{wet,limit}=turn(m.passed),onLine=near(m.x,openLane*1.8,.72);
+    const openLane=lane(m.passed),{wet,limit,curve}=turn(m.passed),onLine=near(m.x,openLane*1.8,.72);
     m.passed++;
     if(onLine&&m.speed<=limit+.015){
       m.minLimit=Math.min(m.minLimit,limit);
@@ -70,8 +115,8 @@ function pitLane(level){
     }else{
       m.bumps++;
       const cone=[-1,0,1].find(l=>l!==openLane&&near(m.x,l*1.8,.72));
-      const side=Math.sign(m.x-openLane*1.8)||Math.sign(openLane)||1;
-      if(cone!==undefined||m.speed>limit+.015)m.skid={time:0,x:m.x,cone,side};
+      const side=onLine&&curve?-Math.sign(curve):Math.sign(m.x-openLane*1.8)||1;
+      if(cone!==undefined||m.speed>limit+.015)m.skid={time:0,x:m.x,cone,side,at:progress()};
       if(cone!==undefined)tipped={gate:m.passed-1,cone,side};
       const why=!onLine?'Missed the open lane. Steer before the cones.':(wet?'Slid on the wet bend. ':'Ran wide. ')+m.speed.toFixed(1)+' m/s exceeded its '+limit.toFixed(1)+' m/s grip limit.';
       m.notice=why+' '+m.bumps+' / 3 strikes.';
@@ -83,68 +128,96 @@ function pitLane(level){
     const line=['Left','Middle','Right'][lane(m.passed)+1];
     return ['Speed ('+m.bumps+' of 3 misses)',Number(m.speed.toFixed(1))+' m/s'+(level?', '+Math.max(0,Math.ceil(deadline-m.elapsed))+' seconds left':''),line+' gate, '+(wet?'wet':'dry'),limit>=12?'Full speed':(Math.floor(limit*10)/10)+' m/s or less'];
   };
-  m.draw=(p,t)=>{
-    p.base(9,9,'#97c79d','#8f9c79');p.box(0,.055,0,5.6,.11,9.05,'#505d64');
-    for(const side of [-1,1]){
-      for(let i=0;i<10;i++)p.box(side*2.92,.1,i*.9-4.05,.22,.16,.86,i%2?'#f5e9cb':'#e97f66');
-      for(let i=0;i<3;i++)p.tree(side*3.8,-3.3+i*2.8,.64+i*.09);
+  m.draw=p=>{
+    const at=seenDistance=progress(),road=trackView(at);
+    p.base(14,14,'#97c79d','#8f9c79');
+    function strip(a,b,left,right,height,color){
+      const al=offset(a,left,height),ar=offset(a,right,height),bl=offset(b,left,height),br=offset(b,right,height);
+      p.triangle(al,ar,bl,color);p.triangle(ar,br,bl,color);
     }
-    for(const x of [-.9,.9])for(let i=-1;i<7;i++){
-      const z=-4.5+i*1.4+stripeOffset,lo=Math.max(-4.5,z-.31),hi=Math.min(4.5,z+.31);
-      if(hi>lo)p.box(x,.122,(hi+lo)/2,.065,.014,hi-lo,'#eee5c9');
-    }
-    for(let row=m.passed?-1:0;row<2;row++){
-      const z=2.7-4*(row+1)+m.dist;
-      if(z< -4.52||z>4.58)continue;
-      const bend=turn(m.passed+row);
-      if(bend.wet)p.box(0,.122,z,5.41,.018,.96,'#64828b');
-      if(bend.limit<12){
-        p.box(-3.04,.57,z,.07,1.02,.07,'#596464');
-        p.box(-3.04,1.04,z,.58,.48,.08,bend.wet?'#608ba1':'#e3bc67');
-        p.box(-3.04,1.04,z+.051,.37,.077,.02,'#463e34',0,0,-.48);
-      }
-      for(let l=-1;l<=1;l++){
-        const x=l*1.8;
-        if(tipped?.gate===m.passed+row&&tipped.cone===l){
-          const u=m.reducedMotion||!m.skid?1:m.skid.time/skidDuration,side=tipped.side;
-          const a=-side*1.52*Math.min(1,u*2),cx=x+side*.42*u,cz=z+.26*u;
-          const base=.18+.17*Math.sin(Math.PI*Math.min(1,u*2))+.18*Math.abs(Math.sin(a));
-          p.box(cx,base,cz,.57,.12,.57,'#fff1ce',0,0,a);
-          const conePart=(h,w,height,color)=>p.cone(cx-h*Math.sin(a),base+h*Math.cos(a),cz,w,height,w,color,0,0,a);
-          conePart(.36,.52,.69,'#ed8050');conePart(.45,.24,.26,'#fff2d4');continue;
+    // The asphalt, lane markings and curbs share the same curved centerline.
+    const first=Math.floor(at)-11,last=Math.floor(at)+23;
+    let from=road(first);
+    for(let s=first;s<last;s++){
+      const to=road(s+1),i=Math.floor(s/gateSpacing),along=s-i*gateSpacing;
+      const wet=track[i]?.wet&&along>=bendStart;
+      strip(from,to,-roadHalf,roadHalf,.035,wet?'#637e89':'#505d64');
+      const curb=Math.floor(s/2)%2?'#f5e9cb':'#e97f66';
+      strip(from,to,-roadHalf-.13,-roadHalf+.045,.061,curb);
+      strip(from,to,roadHalf-.045,roadHalf+.13,.061,curb);
+      if(((s%4)+4)%4<2){
+        for(const side of [-1,1]){
+          const line=side*laneWidth/2;
+          strip(from,to,line-.024,line+.024,.052,'#eee5c9');
         }
-        if(l===lane(m.passed+row)){p.box(x,.13,z,1.28,.03,.18,'#84d9bb');continue;}
-        p.box(x,.18,z,.57,.12,.57,'#fff1ce');p.cone(x,.54,z,.52,.69,.52,'#ed8050');p.cone(x,.63,z,.24,.26,.24,'#fff2d4');
+      }
+      if(s%8===2||s%8===-6){
+        const side=Math.floor(s/8)%2?-1:1;
+        const [x,,z]=offset(from,side*3.13,0);
+        if(Math.abs(x)<6.3&&Math.abs(z)<6.3)p.tree(x,z,.68);
+      }
+      from=to;
+    }
+    for(let i=Math.max(0,m.passed-1);i<Math.min(track.length,m.passed+2);i++){
+      const gateAt=(i+1)*gateSpacing,bend=track[i],gate=road(gateAt);
+      const signAt=i*gateSpacing+bendStart-1.4;
+      if(bend.limit<12&&signAt>first&&signAt<last){
+        const sign=road(signAt),side=-Math.sign(bend.curve)||-1;
+        const [x,,z]=offset(sign,side*2.57,0);
+        const tip=offset(sign,side*2.57-side*.16,.91);
+        const upper=offset(sign,side*2.57+side*.10,1.045);
+        const lower=offset(sign,side*2.57+side*.10,.775);
+        p.box(x,.45,z,.07,.9,.07,'#596464');
+        p.box(x,.91,z,.61,.43,.08,bend.wet?'#86b2c5':'#e3bc67',0,-sign.angle);
+        for(const point of [tip,upper,lower]){
+          point[0]-=.052*Math.sin(sign.angle);point[2]+=.052*Math.cos(sign.angle);
+        }
+        p.beam(upper,tip,.064,'#373331');p.beam(tip,lower,.064,'#373331');
+      }
+      if(gateAt<first||gateAt>last)continue;
+      for(let l=-1;l<=1;l++){
+        const side=l*laneWidth,yaw=-gate.angle;
+        if(l===lane(i)){
+          const pos=offset(gate,side,.067);
+          p.box(...pos,1.2,.03,.20,'#84d9bb',0,yaw);continue;
+        }
+        const hit=tipped?.gate===i&&tipped.cone===l;
+        const u=hit?(m.reducedMotion||!m.skid?1:m.skid.time/skidDuration):0;
+        const tilt=hit?-tipped.side*1.42*Math.min(1,u*2):0;
+        const shifted=side+(hit?tipped.side*.38*u:0),base=.113+.18*Math.abs(Math.sin(tilt));
+        p.box(...offset(gate,shifted,base),.48,.11,.48,'#fff1ce',0,yaw,tilt);
+        const part=(height,w,h,color)=>{
+          p.cone(...offset(gate,shifted-height*Math.sin(tilt),base+height*Math.cos(tilt)),w,h,w,color,0,yaw,tilt);
+        };
+        part(.30,.46,.57,'#ed8050');part(.38,.22,.22,'#fff2d4');
       }
     }
-    for(const side of [-1,1]){
-      p.box(side*3.19,.73,-3.82,.13,1.45,.15,'#78868a');
-      p.box(side*3.55,.35,2.8,.98,.6,1.2,'#d1b792');
-      p.box(side*3.55,.76,2.72,1.13,.24,.8,'#e6cb9f');
-      p.ball(side*3.55,1,2.7,.26,.3,.24,'#e59666');
-    }
-    p.box(0,1.5,-3.82,6.5,.29,.18,'#40545a');
-    for(let i=0;i<8;i++)p.box((i-3.5)*.21,1.5,-3.71,.2,.17,.04,i%2?'#45535a':'#fff1d1');
-    let drift=0;
-    if(m.skid){
-      const {x,side}=m.skid,u=m.reducedMotion?1:m.skid.time/skidDuration;
-      drift=m.reducedMotion?0:side*.32*Math.sin(Math.PI*u);
-      // Curved tire marks stay on the road behind the sliding rear wheels.
-      for(const wheel of [-.43,.43]){
-        const trackX=x+wheel;
-        p.beam([trackX,.134,3.06],[trackX+side*.17*u,.134,3.09+.46*u],.066,'#333a3d');
-        p.beam([trackX+side*.17*u,.134,3.09+.46*u],[trackX+side*.38*u,.134,3.12+.88*u],.066,'#333a3d');
+    const kart=road(at),skid=m.skid;
+    const u=skid?(m.reducedMotion?1:skid.time/skidDuration):0;
+    const slide=skid?Math.sin(Math.PI*u)*skid.side:0;
+    if(skid){
+      const spot=road(skid.at);
+      for(const trackSide of [-.38,.38]){
+        const side=skid.x*laneWidth/1.8+trackSide;
+        p.beam(offset(spot,side,.064),offset(road(skid.at+2*u),side+skid.side*.32*u,.064),.06,'#30363a');
       }
     }
-    p.kart(m.x+drift,.12,2.7);
+    const steer=m.reducedMotion?0:(m.lane*1.8-m.x)*.16;
+    const yaw=-kart.angle-steer-slide*.32;
+    const [x,y,z]=offset(kart,m.x*laneWidth/1.8+slide*.40,.055);
+    p.kart(x,y,z,'#ed704b',yaw);
+    const back=Math.cos(yaw),sideways=Math.sin(yaw);
+    const kartPoint=(dx,dy,dz)=>[x+dx*back+dz*sideways,y+dy,z-dx*sideways+dz*back];
     for(const side of [-1,1]){
-      p.box(m.x+drift+side*.31,.44,3.32,.23,.12,.06,brake?'#ff4b32':'#802f26');
-      for(const offset of [-.38,.4])
-        p.box(m.x+drift+side*.585,.33,2.7+offset,.044,.29,.05,'#b6c0bd',wheelAngle);
+      p.box(...kartPoint(side*.31,.32,.62),.23,.12,.06,brake?'#ff4b32':'#802f26',0,yaw);
+      for(const axle of [-.38,.4]){
+        p.box(...kartPoint(side*.585,.21,axle),.044,.29,.05,'#b6c0bd',wheelAngle,yaw,0,'YXZ');
+      }
     }
-    // The track marshal signals each measured clean pass beside the timing lane.
+    // The marshal follows the camera at the side of the road and flags a clean gate.
+    const [cx,,cz]=offset(road(at+3),2.82,0);
     const wave=m.reducedMotion?0:Math.sin(Math.PI*flagTime/.64);
-    const pole=.12+.96*wave,cx=3.32,cy=.38,cz=1.35;
+    const pole=.12+.96*wave,cy=.38;
     p.box(cx+.25,.31,cz,.32,.58,.34,'#cc8654');p.ball(cx+.25,.77,cz,.34,.36,.34,'#eed5a1');
     p.beam([cx+.20,.52,cz],[cx,cy,cz],.095,'#cc8654');
     p.beam([cx,cy,cz],[cx-.99*Math.sin(pole),cy+.99*Math.cos(pole),cz],.064,'#505758');
