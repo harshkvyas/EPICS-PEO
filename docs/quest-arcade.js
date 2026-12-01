@@ -370,9 +370,17 @@
     const keydown=e=>{
       if(e.altKey||e.ctrlKey||e.metaKey||!root.contains(e.target)||e.defaultPrevented||e.target.closest('select,input,textarea,.eq-paper-desk'))return;
       if(e.key==='Escape'&&started&&!done){toggle(!playing);return;}
-      const k=map[e.key];if(model.ended||started&&!playing||!Object.hasOwn(game.controls,k))return;
+      if(model.ended||(started&&!playing))return;
+      const k=map[e.key];
+      // Keep unused arrows from scrolling the page while the player is steering.
+      if(k&&e.key.startsWith('Arrow'))e.preventDefault();
+      if(!Object.hasOwn(game.controls,k))return;
       if(e.key===' '&&e.target.closest('button,a,summary'))return;
-      if(!started)toggle(true);e.preventDefault();if(keyboard.has(k))return;keyboard.add(k);press(k,inputs.find(b=>b.dataset.input===k));showPlayArea();
+      e.preventDefault();
+      if(!started)toggle(true);
+      if(keyboard.has(k))return;
+      keyboard.add(k);
+      press(k,inputs.find(b=>b.dataset.input===k));
     };
     const keyup=e=>{const k=map[e.key];if(!k)return;keyboard.delete(k);release(k,inputs.find(b=>b.dataset.input===k));};
     window.addEventListener('keydown',keydown);window.addEventListener('keyup',keyup);
