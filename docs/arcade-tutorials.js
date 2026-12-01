@@ -37,8 +37,8 @@ const questTutorials = {
     {text:'Pour its water into the other jug.',keys:['test'],observe:m=>m.jugs[m.cursor],accept:(m,k,before)=>m.jugs[m.cursor]<before}
   ],
   water: [
-    {text:'Turn a floating arm toward a basket.',keys:['act']},
-    {text:'Let the bottles go. Watch them drift.',keys:['test']}
+    {text:'Tap a gate. See where it points.',keys:['act']},
+    {text:'Release the litter. Watch where it floats.',keys:['test'],accept:m=>m.testing}
   ],
   solar: [
     {text:'Point the panel at the sun.',keys:['right','left']},
@@ -249,18 +249,10 @@ const questCoaches = {
     lose(m,level){const left=[0,11,13][level]-m.drawn;return 'The tank had '+left+(left===1?' liter':' liters')+' left. Try moving water between jugs.';}
   },
   water: {
-    goal(level){return level===2?'Catch four bottles. Each basket holds just two.':'Guide all three bottles into the basket.';},
-    react(m,event){
-      if(m.ended)return '';
-      if(m.notice.includes('reached a full basket'))return 'One basket filled up. Turn an arm toward the other basket.';
-      if(m.notice.includes('missed the basket'))return m.score+' of '+m.goal+' caught. Which arm could guide the others?';
-      if(event==='act'||(event==='feedback'&&m.notice.startsWith('Boom ')))return 'This arm now guides bottles '+m.read()[1].split(' ').pop().toLowerCase()+'.';
-      if(event==='test')return 'Follow one bottle. Where does it change direction?';
-      if(event==='point')return m.score+' of '+m.goal+' bottles caught. Watch the next one.';
-      return '';
-    },
-    win(m,level){return level===2?'Your arms steered two bottles into each basket. Both had room.':level===0?'The stream carried bottles forward. Your floating arm steered some sideways.':'The stream carried bottles forward. Your floating arms steered some sideways.';},
-    lose(){return 'Follow a missed bottle. Try turning the arm it passed.';}
+    goal:(level,m)=>m.objective,
+    react:(m,event)=>['act','test','feedback'].includes(event)?m.notice:'',
+    win:m=>m.takeaway,
+    lose:m=>m.notice
   },
   solar: {
     goal:(level,m)=>m.objective,

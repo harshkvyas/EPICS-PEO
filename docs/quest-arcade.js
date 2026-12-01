@@ -36,7 +36,7 @@
   }
   function stop(keepWorld=false){session?.stop(keepWorld);session=null;}
   const text=(el,value)=>{if(el.textContent!==String(value))el.textContent=value;};
-  const artVersion={flight:'paper-fold',racecar:'checkered-finish',circuit:'wire-loop',balance:'gear-works',bridge:'bridge-types'};
+  const artVersion={flight:'paper-fold',racecar:'checkered-finish',circuit:'wire-loop',balance:'gear-works',bridge:'bridge-types',water:'creek-storm'};
   const image=id=>'assets/arcade/'+id+'.webp?v='+(artVersion[id]??'design-tests');
   function home(focus=false){
     stop();const progress=readProgress();
@@ -503,7 +503,7 @@
       if(id==='ferry'){
         const deck=hit(e,horizontal,.73);if(deck&&model.selectHold(deck.x,deck.z))action('act');return;
       }
-      if(id==='water'){if(model.selectBoom(x,z))action('act');return;}
+      if(id==='water'){if(model.selectGate(x,z))action('act');return;}
       if(id==='circuit'){if(model.selectTile(x,z))action('act');return;}
       if(['marble','solar','lander'].includes(id)){
         steer={pointer:e.pointerId,kind:['solar','lander'].includes(id)?'key':'target',key:'act',minimum:e.pointerType==='touch'?.11:0,released:false};

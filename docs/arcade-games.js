@@ -2051,162 +2051,217 @@ function garden(level){
   };return m;
 }
 function creek(level){
+  const bottle='bottle',can='can';
   const setup=[
-    {inlets:[1,1,0],stations:[[1,0,1]],nets:[[0,3]]},
-    {inlets:[1,2,3],stations:[[1,-.9,-1],[3,.8,1]],nets:[[2,3]]},
-    {inlets:[1,1,2,3],stations:[[2,-1,-1],[1,.8,1],[3,.8,-1]],nets:[[0,2],[4,2]]}
+    {waves:[[bottle,bottle,bottle]],gates:[[2,1,0]],baskets:[[1,bottle,3]]},
+    {waves:[[bottle,can,bottle,can,bottle,can]],gates:[[2,0,1,true],[1,1,0],[2,1,0],[3,2,-1]],baskets:[[0,bottle,3],[4,can,3]]},
+    {waves:[[bottle,can,bottle],[can,bottle,can,bottle]],gates:[[2,0,-1,true],[1,1,-1],[2,1,0],[3,2,0]],baskets:[[0,bottle,2],[2,bottle,2],[4,can,3]]}
   ][level];
-  const m=round(setup.inlets.length,'caught'),pitch=1.43,bank=2.48;
-  const laneX=lane=>(lane-2)*pitch;
-  const swing=Math.atan2(pitch,.93),arm=Math.hypot(pitch,.93);
-  const booms=setup.stations.map(([lane,z,dir])=>({lane,z,dir,angle:dir*swing}));
-  const nets=setup.nets.map(([lane,capacity])=>({lane,capacity,count:0,impact:1}));
-  const waterway=Array.from(new Set(booms.map(b=>b.z))).sort((a,b)=>a-b);
-  let bottles=[],returned=[],resetProgress=1,testing=false,runTime=0,misses=0,overflows=0;
-  Object.assign(m,{cursor:0,objective:level===2?'Split four bottles between two baskets. Each holds two.':'Angle the floating booms to guide every bottle into the basket.',
-    notice:'The current flows toward the baskets. Turn a boom, then release the bottles.'});
-  function resetTrial(){
-    if(!m.reducedMotion&&bottles.some(b=>b.done)){returned=bottles;resetProgress=0;}
-    testing=false;runTime=0;m.score=0;misses=0;overflows=0;nets.forEach(n=>{n.count=0;n.impact=1;});
-    bottles=setup.inlets.map((lane,i)=>{
-      const offset=setup.inlets[i-1]===lane?.24:setup.inlets[i+1]===lane?-.24:0;
-      return {lane,x:laneX(lane)+offset,z:-bank-i*.16,route:null,done:false};
-    });
+  const rows=[-1.58,-.10,1.28],pitch=1.45,inlet=-2.88,outlet=2.70,spacing=.53;
+  const xFor=lane=>(lane-2)*pitch;
+  const m=round(setup.waves.flat().length,'pieces caught');
+  const gates=setup.gates.map(([lane,row,dir,screen])=>({lane,row,dir,screen,visual:dir}));
+  const baskets=setup.baskets.map(([lane,kind,capacity])=>({lane,kind,capacity,items:[],saved:[],flash:0,warning:false}));
+  let batch=[],wave=0,flowTime=0;
+  m.cursor=0;m.testing=false;
+  m.objective=[
+    'Send three bottles into the bottle basket.',
+    'Sort bottles and cans into their own baskets.',
+    'Catch both storm waves. Move a gate when a basket fills.'
+  ][level];
+  m.notice='Tap a gate to turn it. Then let the litter go.';
+  const direction=dir=>dir<0?'left':dir>0?'right':'straight';
+  const title=kind=>kind===bottle?'Bottle':'Can';
+  const bankName=lane=>lane<2?'Left':lane>2?'Right':'Middle';
+  function resetBatch(){
+    batch=setup.waves[wave].map((kind,i)=>({kind,i,lane:2,x:0,z:inlet,wait:i*spacing,row:0,arrival:0,done:false}));
+    for(const n of baskets){n.items=n.saved.slice();n.flash=0;n.warning=false;}
+    m.score=baskets.reduce((total,n)=>total+n.items.length,0);
+    flowTime=0;
   }
-  function route(b){
-    let lane=b.lane;
-    const points=[[b.z,b.x]];
-    for(const z of waterway){
-      points.push([z-.44,laneX(lane)]);
-      const boom=booms.find(s=>s.z===z&&s.lane===lane);
-      if(boom)lane+=boom.dir;
-      points.push([z+.55,laneX(lane)]);
+  m.selectGate=(x,z)=>{
+    let best=-1,distance=.70;
+    for(const [i,g] of gates.entries()){
+      const a=x-xFor(g.lane),b=z-rows[g.row]+.38,dx=g.visual*.87,dz=.65;
+      const u=clip((a*dx+b*dz)/(dx*dx+dz*dz),0,1);
+      const d=Math.hypot(a-dx*u,b-dz*u);
+      if(d<distance){best=i;distance=d;}
     }
-    points.push([bank,laneX(lane)]);
-    return {points,outlet:lane};
-  }
-  m.selectBoom=(x,z)=>{
-    if(testing)return false;
-    let nearest=-1,distance=.62;
-    booms.forEach((b,i)=>{
-      const dx=Math.sin(b.angle)*arm,dz=Math.cos(b.angle)*arm,ox=x-laneX(b.lane),oz=z-b.z+.39;
-      const u=clip((ox*dx+oz*dz)/(dx*dx+dz*dz),0,1);
-      const d=Math.hypot(ox-dx*u,oz-dz*u);
-      if(d<distance){nearest=i;distance=d;}
-    });
-    if(nearest<0)return false;
-    m.cursor=nearest;return true;
+    if(best<0)return false;
+    m.cursor=best;return true;
   };
   m.input=k=>{
-    if(testing)return;
-    if(k==='left'||k==='right'){m.cursor=(m.cursor+booms.length+(k==='right'?1:-1))%booms.length;return;}
-    if(k==='act'){
-      resetTrial();const b=booms[m.cursor];b.dir*=-1;
-      if(m.reducedMotion)b.angle=b.dir*swing;
-      m.notice='Boom '+(m.cursor+1)+' will guide floating litter '+(b.dir<0?'left.':'right.');return;
+    if(m.ended)return;
+    if(k==='left'||k==='right'){
+      m.cursor=(m.cursor+gates.length+(k==='right'?1:-1))%gates.length;return;
     }
-    if(k!=='test')return;
-    resetTrial();testing=true;bottles.forEach(b=>b.route=route(b));
-    m.notice='Watch where the current takes each bottle.';
+    if(k==='act'){
+      const gate=gates[m.cursor];
+      gate.dir=gate.screen?-gate.dir:gate.dir===0?-1:gate.dir===-1?1:0;
+      if(m.reducedMotion)gate.visual=gate.dir;
+      m.notice=gate.screen?'Bottles go '+direction(gate.dir)+'. Cans go straight.':
+        'This gate sends litter '+direction(gate.dir)+'.';
+      return;
+    }
+    if(k!=='test'||m.testing)return;
+    resetBatch();m.testing=true;m.phaseLabel=level===2?'Storm wave '+(wave+1):'Litter on the move';
+    m.notice='Watch where the litter goes.';
   };
   m.settle=dt=>{
-    resetProgress=m.reducedMotion?1:Math.min(1,resetProgress+dt/.42);
-    if(resetProgress===1)returned=[];
-    for(const b of booms){const target=b.dir*swing;
-      b.angle=m.reducedMotion?target:b.angle+(target-b.angle)*(1-Math.exp(-8*dt));}
-    for(const n of nets)n.impact=m.reducedMotion?1:Math.min(1,n.impact+dt/.56);
-    for(const b of bottles)if(b.done)b.arrival=m.reducedMotion?1:Math.min(1,b.arrival+dt/.57);
+    for(const g of gates)g.visual=m.reducedMotion?g.dir:g.visual+(g.dir-g.visual)*(1-Math.exp(-11*dt));
+    for(const n of baskets){
+      n.flash=Math.max(0,n.flash-dt);
+      for(const b of n.items)b.arrival=m.reducedMotion?1:Math.min(1,b.arrival+dt*2.8);
+    }
+    for(const b of batch)if(b.done&&b.error)b.arrival=m.reducedMotion?1:Math.min(1,b.arrival+dt*2.5);
   };
+  function receive(b){
+    b.done=true;b.x=xFor(b.lane);b.z=outlet;
+    const net=baskets.find(n=>n.lane===b.lane);
+    if(net)net.flash=.65;
+    if(!net)b.error='missed';
+    else if(net.kind!==b.kind)b.error='wrong';
+    else if(net.items.length>=net.capacity)b.error='full';
+    else{net.items.push(b);m.score++;}
+    if(net&&b.error)net.warning=true;
+    if(m.reducedMotion)b.arrival=1;
+  }
   m.step=dt=>{
     m.settle(dt);
-    if(!testing)return;
-    runTime+=dt;
-    for(const b of bottles){
-      if(b.done)continue;
-      const points=b.route.points;
-      b.z=Math.min(bank,points[0][0]+runTime*1.68);
-      const i=points.findIndex(([z],idx)=>idx>0&&z>=b.z);
-      const [z0,x0]=points[i-1],[z1,x1]=points[i];
-      b.x=x0+(x1-x0)*(b.z-z0)/(z1-z0);
-      if(b.z<bank)continue;
-      b.done=true;b.arrival=m.reducedMotion?1:0;const net=nets.find(n=>n.lane===b.route.outlet);
-      if(net)net.impact=m.reducedMotion?1:0;
-      if(net&&net.count<net.capacity){b.caught=true;b.slot=net.count++;m.score++;}
-      else{b.overflow=Boolean(net);if(net)overflows++;else misses++;}
+    if(!m.testing)return;
+    flowTime+=dt;
+    const speed=[1.95,2.37,2.70][level]+(level===2?.26*Math.sin(flowTime*3.3):0);
+    for(const b of batch){
+      if(b.done||flowTime<b.wait)continue;
+      b.z=Math.min(outlet,b.z+speed*dt);
+      while(b.row<rows.length&&b.z>=rows[b.row]-.40){
+        const row=b.row++,gate=gates.find(g=>g.lane===b.lane&&g.row===row);
+        const target=gate&&(!gate.screen||b.kind===bottle)?clip(b.lane+gate.dir,0,4):b.lane;
+        b.turn={start:rows[row]-.40,end:rows[row]+.47,from:xFor(b.lane),to:xFor(target)};
+        b.lane=target;
+      }
+      if(b.turn){
+        const {start,end,from,to}=b.turn,u=clip((b.z-start)/(end-start),0,1);
+        b.x=from+(to-from)*u*u*(3-2*u);
+      }
+      if(b.z===outlet)receive(b);
     }
-    if(!bottles.every(b=>b.done))return;
-    testing=false;
-    if(m.score===m.goal){
-      const diverted=bottles.filter(b=>b.lane!==b.route.outlet).length;
-      m.takeaway=level===2?'Your upstream split sent two bottles to each bank, keeping both baskets within capacity.':
-        'Your '+(booms.length===1?'boom diverted':'booms diverted')+' '+diverted+' bottles sideways. The current carried the third straight into the same basket.';
-      m.settleFor=.58;m.end(true,'Every test bottle reached a collection basket.');
-    }else{
-      m.notice=m.score+' of '+m.goal+' caught. '+(overflows?overflows+' reached a full basket. ':'')+(misses?misses+' missed the basket. ':'')+'Adjust a boom and test again.';
+    if(batch.some(b=>!b.done))return;
+    m.testing=false;
+    const miss=batch.find(b=>b.error);
+    if(miss){
+      m.phaseLabel=level===2?'Retry wave '+(wave+1):'Try again';
+      m.notice=miss.error==='full'?bankName(miss.lane)+' basket is full. Send those bottles to another basket.':
+        miss.error==='wrong'?title(miss.kind)+' in the wrong basket. Follow its path back to a gate.':
+        title(miss.kind)+' missed the basket. Turn a gate and try again.';
+      return;
     }
+    if(wave+1<setup.waves.length){
+      for(const n of baskets)n.saved=n.items.slice();
+      wave++;resetBatch();m.phaseLabel='Ready for wave '+(wave+1);
+      m.notice='First wave caught! Check which baskets have room for the next wave.';
+      return;
+    }
+    m.phaseLabel='Creek clean!';
+    m.takeaway=[
+      'The current pushed the bottles downstream. Your gate sent them sideways into the basket.',
+      'The screen sent big bottles one way and let small cans go straight. The gates did the rest.',
+      'Changing where the next wave went kept full baskets from spilling.'
+    ][level];
+    m.settleFor=.5;m.end(true,'Every piece of litter was caught!');
   };
-  m.progressLabel=()=>m.score+' of '+m.goal+' bottles caught';
-  m.read=()=>['Arm '+(m.cursor+1)+' of '+booms.length,booms[m.cursor].dir<0?'Points left':'Points right',
-    'Bottles in baskets',nets.map(n=>(n.lane===0?'Left':n.lane===4?'Right':'Center')+' '+n.count+'/'+n.capacity).join(' · ')];
+  m.progressLabel=()=>m.score+' / '+m.goal+' caught';
+  m.read=()=>{
+    const gate=gates[m.cursor];
+    return [gate.screen?'Sorting screen':'Gate '+(m.cursor+1),gate.screen?'Bottles '+direction(gate.dir)+' · Cans straight':
+      'Points '+direction(gate.dir),'Baskets filled',baskets.map(n=>(level?bankName(n.lane)+' ':'')+n.items.length+'/'+n.capacity).join(' · ')];
+  };
   m.draw=(p,t)=>{
-    p.base(8.8,7,[palette.water,'#639dac','#548c9e'][level],'#749397');
+    const water=[palette.water,'#5b9aa9','#477d92'][level];
+    p.base(8.8,7.12,water,'#647f83');
     for(const x of [-4,4]){
-      p.box(x,.13,0,.78,.31,6.95,['#789871','#8f876e','#6e827e'][level]);
-      p.box(x,.29,.05,.42,.08,6.7,['#acc48c','#baaa82','#9ea59a'][level]);
-      if(level)for(let i=0;i<6;i++){
-        const z=i*1.09-2.75;
-        p.box(x,.35,z,.52,.19,.12,level===2?'#738387':'#a79478');
+      p.box(x,.15,0,.78,.30,7.08,['#829f75','#a18a69','#667d81'][level]);
+      for(let i=0;i<6;i++){
+        const z=-2.95+i*1.17;
+        if(level)p.box(x,.31,z,.57,.17,.21,level===2?'#a2aca7':'#c4a97d');
+        else if(i%2===0)p.ball(x,.24,z,.51,.26,.36,'#a3b588');
       }
     }
-    if(level===1){
-      p.box(0,.13,3.28,3.81,.27,.38,'#9b7755');
-      for(const x of [-1.59,1.59])p.box(x,.34,3.28,.18,.28,.24,'#b09469');
+    if(level===2){
+      for(const x of [-3.66,3.66]){
+        p.box(x,.37,-3.1,.55,.56,.61,'#626f71');
+        p.box(x,.68,-3.1,.72,.10,.68,'#b49e6f');
+        p.ball(x,.78,-3.11,.17,.19,.17,'#f4c275');
+      }
     }
-    if(level===2)for(const n of nets){
-      const x=laneX(n.lane);
-      p.box(x,.17,3.08,1.46,.31,.72,'#798984');
-      for(let i=0;i<n.capacity;i++)p.box(x+(i-.5)*.44,.34,3.17,.29,.045,.33,
-        i<n.count?'#82bc9c':'#d5ba73');
-    }
+    p.box(0,.16,-3.17,2.07,.27,.54,level===2?'#526974':'#7b8b79');
+    for(const x of [-.93,.93])p.box(x,.34,-3.16,.15,.27,.58,'#c5ac6d');
     for(let lane=0;lane<5;lane++)for(let i=0;i<3;i++){
-      const x=laneX(lane),z=(i*1.8+(m.reducedMotion?0:t*.48)+lane*.29)%5.45-2.7;
-      p.beam([x-.13,.05,z-.13],[x,.05,z],.034,'#b1dfdb');p.beam([x+.13,.05,z-.13],[x,.05,z],.034,'#b1dfdb');
+      const x=xFor(lane),z=(i*1.79+(m.reducedMotion?0:t*(level===2?.95:.54))+lane*.22)%5.37-2.6;
+      p.beam([x-.105,.045,z-.14],[x,.045,z],.026,'#b4dcda');
+      p.beam([x+.105,.045,z-.14],[x,.045,z],.026,'#b4dcda');
     }
-    nets.forEach(n=>{
-      const x=laneX(n.lane),shake=.17*Math.sin(n.impact*Math.PI*2)*(1-n.impact);
-      p.box(x,.12,bank+.24+shake,1.08,.18,.7,'#727c69');
-      for(const dx of [-.55,.55])p.box(x+dx,.31,bank+.13+shake,.09,.5,.93,'#b28e4f');
-      p.box(x,.31,bank+.57+shake,1.18,.5,.09,'#c99c4c');
-    });
-    booms.forEach((b,i)=>{
-      const x=laneX(b.lane),z=b.z;
-      if(i===m.cursor)p.ring(x,.11,z-.33,.79,.79,.8,palette.gold,-Math.PI/2);
-      p.drum(x,.24,z-.39,.26,.45,.26,'#48575b');
+    function litter(kind,x,y,z,scale=1,tilt=0){
+      if(kind===bottle){
+        p.drum(x,y,z,.32*scale,.43*scale,.32*scale,'#f5e9c1',0,0,tilt);
+        p.drum(x,y,z,.33*scale,.14*scale,.33*scale,'#d2784d',0,0,tilt);
+        p.drum(x-.23*scale*Math.sin(tilt),y+.245*scale*Math.cos(tilt),z,.155*scale,.11*scale,.155*scale,'#e8b95d',0,0,tilt);
+      }else{
+        p.drum(x,y-.049*scale,z,.32*scale,.28*scale,.32*scale,'#5591b0',0,0,tilt);
+        p.drum(x,y+.095*scale,z,.33*scale,.06*scale,.33*scale,'#c8dad8',0,0,tilt);
+        p.box(x,y+.134*scale,z,.109*scale,.025*scale,.060*scale,'#456373',0,0,tilt);
+      }
+    }
+    for(const n of baskets){
+      const x=xFor(n.lane),z=outlet+.29,color=n.kind===bottle?'#c88d53':'#568eaa';
+      p.box(x,.115,z,1.22,.21,.99,'#546b6e');
+      for(const dx of [-.59,.59])p.box(x+dx,.26,z,.075,.49,1.02,color);
+      p.box(x,.27,z+.48,1.22,.43,.09,color);
+      for(let i=0;i<5;i++)p.box(x+(i-2)*.17,.28,z+.425,.063,.275,.025,'#526269');
+      p.box(x,.39,z+.50,1.22,.07,.19,n.warning?'#d56e54':n.flash?'#d8c281':'#9c9d80');
+      const step=.86/n.capacity;
+      for(let i=0;i<n.capacity;i++)
+        p.box(x+(i-(n.capacity-1)/2)*step,.436,z+.48,step*.73,.035,.082,i<n.items.length?'#68bf91':'#e1cb94');
+      litter(n.kind,x+.54,.62,z+.46,.80);
+      for(const [i,b] of n.items.entries()){
+        const u=b.arrival,dx=(i-(n.capacity-1)/2)*step;
+        litter(b.kind,x+dx*u,.25+.20*Math.sin(Math.PI*u),outlet+(.33+(i%2)*.17)*u,.87);
+      }
+    }
+    for(const [i,g] of gates.entries()){
+      const x=xFor(g.lane),z=rows[g.row]-.38,dx=g.visual*.87;
+      p.drum(x,.09,z,.53,.15,.53,i===m.cursor?'#f2c961':'#679296');
+      p.drum(x,.24,z,.21,.38,.21,'#485b62');
       for(let j=0;j<4;j++){
-        const a=j/4,u=(j+1)/4;
-        const dx=Math.sin(b.angle)*arm,dz=Math.cos(b.angle)*arm;
-        p.beam([x+dx*a,.22,z-.39+a*dz],[x+dx*u,.22,z-.39+u*dz],.17,j%2?'#f3ead6':'#d17648');
+        const a=j/4,b=(j+1)/4;
+        p.beam([x+dx*a,.23,z+.65*a],[x+dx*b,.23,z+.65*b],g.screen?.22:.16,
+          j%2?'#f0e4c6':g.screen?'#ac7355':'#d28d59');
       }
-    });
-    const drawBottle=(b,scale,leaving)=>{
-      if(scale<.008)return;
-      const u=b.arrival||0,side=b.x>0?-1:1;
-      const dx=b.caught?((b.slot%2)-.5)*.47*u:b.overflow?side*.8*u:0;
-      const dz=b.caught?(.11+Math.floor(b.slot/2)*.27)*u:.69*u;
-      const x=b.x+dx,z=b.z+dz+(leaving?.3*(1-scale):0),y=.25+(b.caught?.1*u:0)+.31*Math.sin(Math.PI*u)-.2*(1-scale);
-      const tilt=(b.caught?-.33:b.overflow?.68:0)*u;
-      p.drum(x,y,z,.33*scale,.42*scale,.33*scale,palette.cream,0,0,tilt);
-      p.drum(x,y+.02*scale,z,.34*scale,.14*scale,.34*scale,'#d87549',0,0,tilt);
-      p.drum(x-.24*scale*Math.sin(tilt),y+.24*scale*Math.cos(tilt),z,.16*scale,.09*scale,.16*scale,palette.gold,0,0,tilt);
-      if(testing&&!b.done&&!m.reducedMotion&&scale>.9){
-        for(const s of [-1,1])p.beam([x+s*.12,.06,z-.12],[x+s*.29,.06,z-.52],.055,'#c1e9e4');
+      if(g.screen){
+        for(let j=0;j<3;j++)p.box(x+dx*(j+.5)/3,.35,z+.65*(j+.5)/3,.073,.25,.073,'#9e765e');
+        p.beam([x,.095,z+.12],[x,.095,z+.72],.057,'#c4e2e4');
+        for(const s of [-1,1])p.beam([x+s*.13,.095,z+.55],[x,.095,z+.72],.053,'#c4e2e4');
       }
-    };
-    const arrival=resetProgress*resetProgress*(3-2*resetProgress);
-    returned.forEach(b=>drawBottle(b,1-arrival,true));
-    bottles.forEach(b=>drawBottle(b,arrival,false));
+    }
+    for(const b of batch){
+      if(b.done){
+        if(b.error)litter(b.kind,b.x+(b.error==='missed'?0:.67*b.arrival),.25-.19*b.arrival,
+          b.z+.65*b.arrival,1-.31*b.arrival,b.arrival*.7);
+        continue;
+      }
+      if(b.z===inlet){
+        if(m.testing&&b.wait<flowTime)continue;
+        const offset=(b.i%3-1)*.47,z=inlet-.27-Math.floor(b.i/3)*.27;
+        litter(b.kind,offset,.34,z,.84);
+      }else{
+        const bob=m.reducedMotion?0:.036*Math.sin(t*7+b.i);
+        litter(b.kind,b.x,.26+bob,b.z,1,bob*3);
+        if(!m.reducedMotion)for(const side of [-1,1])
+          p.beam([b.x+side*.11,.061,b.z-.10],[b.x+side*.25,.061,b.z-.41],.043,'#bfe8e0');
+      }
+    }
   };
-  resetTrial();return m;
+  resetBatch();return m;
 }
 function solarArray(level){
   const stages=[
@@ -2929,7 +2984,7 @@ const questGames=[
   challenge('train-yard','Boiler Rail Yard',1,'Mechanical Engineering','Lay a track to the flag and pick up crates.','Turn the rails until their ends line up. A gold lever can send the train down a different track.','A train follows the joined rails. A switch can send it past a waiting crate.',{...dpad,act:'Turn track',test:'Send train'},railYard,{camera:[.3,9.6,10],frame:3.4,width:4.8,grid:[4,3,1.75,.18]}),
   challenge('marble','Marble Brake Lab',1,'Mechanical Engineering','Tilt the board and slow the marble inside the gold rings.','Tilt toward the gold ring. Tilt the other way to slow down. The blue dot shows where the marble might stop.','A marble rolls farther on a smoother board. Tilt back early to slow it down.',dpad,marble,{camera:[1,10,10]}),
   challenge('garden','Garden Measures',2,'Agricultural Engineering','Measure water for the plants.','Fill a jug or pour into the other one. Each mark means one liter.','When one jug fills up, the rest stays in the other jug. The marks show how much.',{left:'Left jug',right:'Right jug',act:'Fill jug',test:'Pour',down:'Empty jug'},garden),
-  challenge('water','Creek Cleanup',2,'Environmental and Ecological Engineering','Guide floating bottles into baskets.','Turn a floating arm. Let the bottles go and see where they drift.','The stream carries bottles forward. A floating arm can send them sideways into a basket.',{left:'Previous arm',right:'Next arm',act:'Turn arm',test:'Let bottles go'},creek,{camera:[.3,10.5,11],frame:3.8,width:4.9}),
+  challenge('water','Creek Cleanup',2,'Environmental and Ecological Engineering','Sort litter before it washes away.','Turn gates, then release the litter to test where it goes.','A screen can send big pieces one way while smaller pieces go through. Full baskets need a new route.',{left:'Previous gate',right:'Next gate',act:'Turn gate',test:'Release litter'},creek,{camera:[.25,10.6,10.9],aim:.48,frame:3.85,width:4.75}),
   challenge('solar','Sun Chaser',2,'Electrical Engineering','Fill a battery before sunset.','Point the panel at the sun and watch the battery fill. Turning the panel costs a little charge in later levels.','A panel facing the sun catches more light. The battery fills faster in bright sunlight.',{left:'Tilt left',right:'Tilt right'},solarArray,{camera:[.6,4.5,13],aim:1.45}),
   challenge('fireflies','Firefly Signal Lab',2,'Computer Engineering','Help each firefly light its own plug.','Make a firefly blink. See which plug lights up. Trade two plugs, then test all four.','Follow one blink to see where its wire goes. Trading two plugs changes where both blinks go.',{left:'Blink left',up:'Blink top',right:'Blink right',down:'Blink bottom',act:'Swap plug',test:'Test all four'},fireflies,{camera:[0,9,12]}),
   challenge('rover','Warehouse Rover',3,'Computer Engineering','Push crates onto gold pads before your moves run out.','Drive behind each crate to push it. Use Undo if it gets stuck.','Driving to the far side of a crate takes moves too. A shorter path saves them.',{...dpad,act:'Undo'},warehouse,{camera:[.7,12,10]}),
@@ -2947,7 +3002,7 @@ const questLevelNames={
   'train-yard':['First Run','One Pickup','Freight Run'],
   marble:['Wood Board','Smooth Board','Bumper Board'],
   garden:['Garden Tap','Rain Tank','Greenhouse'],
-  water:['Pond Outlet','Canal Basket','Split Catch'],
+  water:['Bottle Catch','Sort the Creek','Storm Waves'],
   solar:['Sunny Field','Cloudy Roof','Shady Valley'],
   fireflies:['First Flash','Crossed Wires','Night Station'],
   rover:['Practice Bay','Loading Dock','Storage Maze'],
