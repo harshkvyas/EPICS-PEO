@@ -56,8 +56,7 @@ h1, h2, .track-card strong, .pathway-results h4,
 .quiz-progress-track span, .explorer-progress span { background: #8e6f3e; }
 .answer, .explorer-answer, .pathway-results>li, .explorer-result { border-radius: 4px; }
 .answer:hover, .answer:focus-visible, .explorer-answer:hover, .explorer-answer:focus-visible { background: #FFFFFF; border-color: #8e6f3e; outline-color: #8e6f3e; }
-.answer[aria-pressed="true"], .explorer-answer[aria-pressed="true"], .reasoning-answer[aria-pressed="true"],
-.explorer-result:nth-child(1) { background: #FFFFFF; border-color: #8e6f3e; box-shadow: none; }
+.answer[aria-pressed="true"], .explorer-answer[aria-pressed="true"], .reasoning-answer[aria-pressed="true"] { background: #FFFFFF; border-color: #8e6f3e; box-shadow: none; }
 .explorer-letter { background: #FFFFFF; color: #000; }
 .explorer-answer[aria-pressed="true"] .explorer-letter { background: #000; color: #fff; }
 .answer-evidence { border-color: #8e6f3e; }
@@ -278,7 +277,7 @@ body,.high-page,.explorer-page,.quest-page,.game-page { color:var(--ink); backgr
 .explorer-answer[aria-pressed=true],.answer[aria-pressed=true] { background:var(--gold); color:var(--ink); border:3px solid var(--ink); }
 .explorer-answer[aria-pressed=true] .explorer-letter { background:var(--ink); color:var(--paper); }
 .answer[aria-pressed=true]:after { content:' (selected)'; font-weight:700; }
-.explorer-letter,.explorer-rank { color:var(--ink); background:var(--gold); }
+.explorer-letter { color:var(--ink); background:var(--gold); }
 .explorer-pick,.explorer-back,.quiz-back,.explorer-keyboard-hint,.explorer-meta,.explorer-fine-print,.disclaimer,.result-text,.explorer-lead { color:var(--steel); }
 .explorer-note,.pathway-detail,.major-compare,.college-next,.reasoning-callout,.explorer-result-details,.reasoning-feedback,.try-plan { background:var(--paper); color:var(--ink); border-color:var(--gold); }
 .pathway-results>li,.explorer-result { border-color:var(--steam); background:var(--paper); color:var(--ink); }

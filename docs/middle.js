@@ -85,28 +85,22 @@ function showQuestion() {
 }
 
 function showResults() {
-  const available = Object.fromEntries(Object.keys(pathways).map(code => [code, 0]));
-  const selected = Object.fromEntries(Object.keys(pathways).map(code => [code, 0]));
+  const choicesByField = new Map();
   questions.forEach(([, options], index) => {
-    if (answers[index] === -1) return;
-    options.forEach(([, code]) => available[code]++);
-    selected[options[answers[index]][1]]++;
+    const choice = options[answers[index]];
+    if (!choice) return;
+    const [label, code] = choice;
+    if (!choicesByField.has(code)) choicesByField.set(code, []);
+    choicesByField.get(code).push(label);
   });
-  // Each area appears a different number of times in the source bank. Compare
-  // selections against its opportunities so frequently listed areas do not win by default.
-  const top = Object.keys(pathways).filter(code => selected[code] > 0)
-    .sort((a, b) => selected[b] / available[b] - selected[a] / available[a] || selected[b] - selected[a] || Object.keys(pathways).indexOf(a) - Object.keys(pathways).indexOf(b))
-    .slice(0, 3);
-  const answeredCount = answers.filter(answer => answer !== null && answer !== -1).length;
-  const evidenceFor = (code) => questions.flatMap(([, options], index) => {
-    const picked = options[answers[index]];
-    return picked?.[1] === code ? [picked[0]] : [];
-  });
+  const fields = [...choicesByField.keys()].sort((a, b) =>
+    pathways[a][0].localeCompare(pathways[b][0], 'en')
+  );
   root.innerHTML = `<section class="explorer-shell">
     <p class="eyebrow">Quiz complete</p>
     <h1 tabindex="-1">Your engineering interests</h1>
-    <p class="explorer-result-intro">${top.length ? `You chose an activity in ${answeredCount} of ${questions.length} questions. Your results reflect your choices and how often each field appeared in the questions you answered.${answeredCount < 3 ? ' You made only a few selections, so explore other fields too.' : ''}` : 'You chose “None of these” for every question, so there are no interest results to show. You can take the quiz again or explore Purdue engineering majors.'}</p>
-    ${top.length ? `<ol class="explorer-results">${top.map((code, index) => { const evidence = evidenceFor(code); return `<li class="explorer-result"><span class="explorer-rank" aria-hidden="true">${index + 1}</span><div><h2>${pathways[code][0]}</h2><p>${pathways[code][1]}</p><dl class="explorer-result-details"><dt>Problems people work on</dt><dd>${pathways[code][2]}</dd><dt>Skills and concepts</dt><dd>${pathways[code][3]}</dd><dt>What you picked</dt><dd>You chose this kind of work ${selected[code]} time${selected[code] === 1 ? '' : 's'}, including ${evidence.slice(0, 2).map(choice => `“${choice}”`).join(' and ')}.</dd></dl><p class="mission"><strong>Try this:</strong> ${pathways[code][4]}</p><p class="field-connection"><strong>People they work with:</strong> ${pathways[code][5]}</p>${ofeMajorLinks(code)}<button class="explorer-pick" type="button" data-try="${code}">Try this activity →</button></div></li>`; }).join('')}</ol><div class="try-plan" id="try-plan" aria-live="polite">Choose a field above for one activity to try this week.</div>` : '<p><a href="https://www.purdue.edu/futureengineers/engineeringmajors/">Explore Purdue engineering majors</a></p>'}
+    <p class="explorer-result-intro">${fields.length ? 'These fields connect to the activities you picked. They’re listed alphabetically. Choose a project you’d like to try.' : 'You chose “None of these” for every question, so there are no interest results to show. You can take the quiz again or explore Purdue engineering majors.'}</p>
+    ${fields.length ? `<ul class="explorer-results" role="list">${fields.map(code => { const evidence = choicesByField.get(code); return `<li class="explorer-result"><div><h2>${pathways[code][0]}</h2><p>${pathways[code][1]}</p><dl class="explorer-result-details"><dt>Problems people work on</dt><dd>${pathways[code][2]}</dd><dt>Skills and concepts</dt><dd>${pathways[code][3]}</dd><dt>What you picked</dt><dd>You picked ${evidence.slice(0, 2).map(choice => `“${choice}”`).join(' and ')}.</dd></dl><p class="mission"><strong>Try this:</strong> ${pathways[code][4]}</p><p class="field-connection"><strong>People they work with:</strong> ${pathways[code][5]}</p>${ofeMajorLinks(code)}<button class="explorer-pick" type="button" data-try="${code}">Try this activity →</button></div></li>`; }).join('')}</ul><div class="try-plan" id="try-plan" aria-live="polite">Choose a field above for one activity to try this week.</div>` : '<p><a href="https://www.purdue.edu/futureengineers/engineeringmajors/">Explore Purdue engineering majors</a></p>'}
     <p class="explorer-fine-print">This is an interest quiz, not a test of your engineering skills. Your interests may change as you try more projects.</p>
     <div class="download-actions"><button class="button button-primary" data-download-results>Download results as PDF</button></div><p class="explorer-fine-print">No email or account is needed. Your download stays on your device.</p>
     <button class="button button-primary explorer-next" type="button" id="restart">Take the quiz again</button>
