@@ -68,7 +68,7 @@ test('a suspension bridge needs both anchors and evenly spaced hangers', () => {
   assert.match(bridge.takeaway,/anchors.*short cables/);
 });
 
-test('Paper Pilot headwinds shorten the same throw as the levels progress', () => {
+test('Paper Plane Toss headwinds shorten the same throw as the levels progress', () => {
   const distances = [0, 1, 2].map(level => {
     const model = create('flight', level);
     for (let i = 0; i < 8; i++) model.input('up');
@@ -82,7 +82,7 @@ test('Paper Pilot headwinds shorten the same throw as the levels progress', () =
   assert.ok(distances[1] > distances[2]);
 });
 
-test('Sun Chaser rewards tracking through the valley’s two shade breaks', () => {
+test('Catch the Sun rewards tracking through the valley’s two shade breaks', () => {
   const tracking = create('solar', 2);
   let shadeBreaks = 0;
   let shaded = false;
