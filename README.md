@@ -2,7 +2,7 @@
 
 [Open the website](https://harshkvyas.github.io/EPICS-PEO/) · [Browse the live website source](docs/)
 
-Engineer Quest is the EPICS PEO engineering exploration website. Students can play engineering games in grades K–5 or explore engineering interests with the middle and high school quizzes.
+Engineer Quest is a K–12 engineering exploration website built by the Purdue Engineering Outreach team in Purdue EPICS. Students in grades K–5 can play engineering games. The grades 6–8 quiz explores engineering interests, and the grades 9–12 quiz suggests engineering pathways.
 
 ## Edit the website
 
